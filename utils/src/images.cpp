@@ -8,15 +8,34 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: images are read and written with stb when
+OpenImageIO is not enabled (USD_FILEFORMATS_ENABLE_OPENIMAGEIO).
 */
+#if defined(USD_FILEFORMATS_ENABLE_OPENIMAGEIO)
 #include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imagebufalgo.h>
 #include <OpenImageIO/imageio.h>
+#else
+// Without OpenImageIO, images are decoded and encoded with stb, kept static to this file so
+// it cannot clash with another copy of stb in the same binary (e.g. tinygltf's).
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_NO_GIF
+#define STBI_NO_PIC
+#define STBI_NO_PNM
+#include <stb_image.h>
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
+#include <cmath>
+#endif
 #include <cstdint>
 #include <fileformatutils/common.h>
 #include <fileformatutils/debugCodes.h>
 #include <fileformatutils/images.h>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <pxr/base/tf/fileUtils.h>
 #include <pxr/imaging/hio/image.h>
@@ -91,6 +110,8 @@ Image::allocate(unsigned int width, unsigned int height, unsigned int channels)
     pixels.resize(pixelCount);
     return !pixels.empty();
 }
+
+#if defined(USD_FILEFORMATS_ENABLE_OPENIMAGEIO)
 
 bool
 Image::read(const ImageAsset& imageAsset, int forceChannels)
@@ -295,6 +316,198 @@ Image::convertImageToPng(const ImageAsset& srcImageAsset, ImageAsset& dstImageAs
 
     return ok;
 }
+
+#else
+
+namespace {
+void
+appendBytes(void* context, void* data, int size)
+{
+    auto* out = static_cast<std::vector<uint8_t>*>(context);
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    out->insert(out->end(), bytes, bytes + size);
+}
+
+uint8_t
+toByte(float value)
+{
+    const float clamped = value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
+    return static_cast<uint8_t>(std::lround(clamped * 255.0f));
+}
+
+// Encodes 8-bit pixels in the format named by `extension`, which stb writes as png, jpg, bmp
+// and tga. Returns false for any other format.
+bool
+encodeBytes(const std::string& extension,
+            int width,
+            int height,
+            int channels,
+            const uint8_t* pixels,
+            std::vector<uint8_t>& out)
+{
+    out.clear();
+    int ok = 0;
+    if (extension == "png") {
+        ok = stbi_write_png_to_func(
+          appendBytes, &out, width, height, channels, pixels, width * channels);
+    } else if (extension == "jpg") {
+        ok = stbi_write_jpg_to_func(appendBytes, &out, width, height, channels, pixels, 95);
+    } else if (extension == "bmp") {
+        ok = stbi_write_bmp_to_func(appendBytes, &out, width, height, channels, pixels);
+    } else if (extension == "tga") {
+        ok = stbi_write_tga_to_func(appendBytes, &out, width, height, channels, pixels);
+    }
+    return ok != 0;
+}
+}
+
+bool
+Image::read(const ImageAsset& imageAsset, int forceChannels)
+{
+    std::string extension = getFormatExtension(imageAsset.format);
+    if (extension.empty()) {
+        return false;
+    }
+    const auto* data = reinterpret_cast<const stbi_uc*>(imageAsset.image.data());
+    if (imageAsset.image.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        TF_WARN("Image::read() image too large: URI=%s", imageAsset.uri.c_str());
+        return false;
+    }
+    const int size = static_cast<int>(imageAsset.image.size());
+    int fileWidth = 0, fileHeight = 0, fileChannels = 0;
+    if (!stbi_info_from_memory(data, size, &fileWidth, &fileHeight, &fileChannels)) {
+        TF_WARN("Image::read() cannot decode URI=%s: %s\n",
+                imageAsset.uri.c_str(),
+                stbi_failure_reason());
+        return false;
+    }
+    const int newChannels = forceChannels > 0 ? forceChannels : fileChannels;
+    size_t pixelCount = 0;
+    if (fileWidth < 0 || fileHeight < 0 || newChannels < 0 || newChannels > 4 ||
+        !validateImageDimensions(static_cast<unsigned int>(fileWidth),
+                                 static_cast<unsigned int>(fileHeight),
+                                 static_cast<unsigned int>(newChannels),
+                                 pixelCount)) {
+        TF_WARN("Image::read() rejected invalid or oversized dimensions for URI=%s: width=%d, "
+                "height=%d, channels=%d",
+                imageAsset.uri.c_str(),
+                fileWidth,
+                fileHeight,
+                newChannels);
+        width = 0;
+        height = 0;
+        channels = 0;
+        pixels.clear();
+        return false;
+    }
+    // Pixels are the file's values scaled to [0, 1], with no color space conversion, as
+    // OpenImageIO reads them (stbi_loadf would apply a gamma to 8-bit files).
+    std::vector<float> decoded(pixelCount);
+    int w = 0, h = 0, n = 0;
+    bool ok = false;
+    if (stbi_is_hdr_from_memory(data, size)) {
+        if (float* p = stbi_loadf_from_memory(data, size, &w, &h, &n, newChannels)) {
+            std::copy(p, p + pixelCount, decoded.begin());
+            stbi_image_free(p);
+            ok = true;
+        }
+    } else if (stbi_is_16_bit_from_memory(data, size)) {
+        if (stbi_us* p = stbi_load_16_from_memory(data, size, &w, &h, &n, newChannels)) {
+            for (size_t i = 0; i < pixelCount; ++i) {
+                decoded[i] = p[i] / 65535.0f;
+            }
+            stbi_image_free(p);
+            ok = true;
+        }
+    } else if (stbi_uc* p = stbi_load_from_memory(data, size, &w, &h, &n, newChannels)) {
+        for (size_t i = 0; i < pixelCount; ++i) {
+            decoded[i] = p[i] / 255.0f;
+        }
+        stbi_image_free(p);
+        ok = true;
+    }
+    if (!ok || w != fileWidth || h != fileHeight) {
+        TF_WARN("Image::read() cannot decode URI=%s: %s\n",
+                imageAsset.uri.c_str(),
+                stbi_failure_reason());
+        return false;
+    }
+    width = fileWidth;
+    height = fileHeight;
+    channels = newChannels;
+    pixels = std::move(decoded);
+    return true;
+}
+
+bool
+Image::write(ImageAsset& imageAsset) const
+{
+    if (width < 1 || height < 1 || channels < 1 || channels > 4) {
+        TF_WARN("Trying to write invalid Image to ImageAsset %s with dimensions: "
+                "width=%d, height=%d, channels=%d",
+                imageAsset.uri.c_str(),
+                width,
+                height,
+                channels);
+        return false;
+    }
+    const std::string extension = getFormatExtension(imageAsset.format);
+    if (extension.empty()) {
+        TF_CODING_ERROR("Trying to write Image to ImageAsset %s with unknown format",
+                        imageAsset.uri.c_str());
+        return false;
+    }
+    if (extension == "hdr") {
+        imageAsset.image.clear();
+        if (!stbi_write_hdr_to_func(
+              appendBytes, &imageAsset.image, width, height, channels, pixels.data())) {
+            TF_WARN("Failed to write image data to %s", imageAsset.uri.c_str());
+            return false;
+        }
+        return true;
+    }
+    std::vector<uint8_t> bytes(pixels.size());
+    for (size_t i = 0; i < pixels.size(); ++i) {
+        bytes[i] = toByte(pixels[i]);
+    }
+    if (!encodeBytes(extension, width, height, channels, bytes.data(), imageAsset.image)) {
+        TF_WARN("Writing %s images needs OpenImageIO: %s", extension.c_str(),
+                imageAsset.uri.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool
+Image::convertImageToPng(const ImageAsset& srcImageAsset, ImageAsset& dstImageAsset)
+{
+    if (srcImageAsset.format == ImageFormatUnknown) {
+        TF_CODING_ERROR("Trying to write Image to ImageAsset %s with unknown format",
+                        srcImageAsset.uri.c_str());
+        return false;
+    }
+    Image image;
+    if (!image.read(srcImageAsset)) {
+        return false;
+    }
+    // A high dynamic range image is linear; the png is sRGB.
+    if (srcImageAsset.format == ImageFormatHdr || srcImageAsset.format == ImageFormatExr) {
+        for (float& value : image.pixels) {
+            value = linearToSRGB(value);
+        }
+    }
+    ImageAsset png;
+    png.name = srcImageAsset.name;
+    png.uri = srcImageAsset.name + ".png";
+    png.format = ImageFormatPng;
+    if (!image.write(png)) {
+        return false;
+    }
+    dstImageAsset = std::move(png);
+    return true;
+}
+
+#endif
 
 bool
 Image::copyChannel(const Image& imageSrc, int channelSrc, int channelDst)

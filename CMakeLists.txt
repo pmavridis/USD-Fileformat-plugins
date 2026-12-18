@@ -1,3 +1,5 @@
+# Modified by Pavlos Mavridis, 2026: adds the USD_FILEFORMATS_ENABLE_OPENIMAGEIO
+# option.
 cmake_minimum_required(VERSION 3.19.0)
 
 project(usdFileFormats)
@@ -42,6 +44,7 @@ option(USD_FILEFORMATS_ENABLE_PLY   "Enables ply plugin"   ON)
 option(USD_FILEFORMATS_ENABLE_STL   "Enables stl plugin"   ON)
 option(USD_FILEFORMATS_ENABLE_SBSAR   "Enables sbsar plugin"   OFF)
 option(USD_FILEFORMATS_ENABLE_DRACO "Enables draco for the gltf plugin"   OFF)
+option(USD_FILEFORMATS_ENABLE_OPENIMAGEIO "Reads and writes images with OpenImageIO; without it, with stb (png, jpg, bmp, tga, hdr)" ON)
 
 option(USD_FILEFORMATS_FBX_SANDBOX "Enables fbx sandboxing" OFF)
 option(USD_FILEFORMATS_GLTF_SANDBOX "Enables gltf sandboxing" OFF)

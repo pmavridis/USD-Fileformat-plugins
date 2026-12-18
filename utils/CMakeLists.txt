@@ -1,8 +1,14 @@
+# Modified by Pavlos Mavridis, 2026: links OpenImageIO only when
+# USD_FILEFORMATS_ENABLE_OPENIMAGEIO is on, and stb otherwise.
 
 if (NOT TARGET usd)
     find_package(pxr REQUIRED)
 endif()
-find_package(OpenImageIO REQUIRED)
+if(USD_FILEFORMATS_ENABLE_OPENIMAGEIO)
+    find_package(OpenImageIO REQUIRED)
+else()
+    find_package(STB REQUIRED)
+endif()
 find_package(ZLIB REQUIRED)
 if(USD_FILEFORMATS_BUILD_TESTS)
     find_package(GTest REQUIRED)
@@ -113,8 +119,6 @@ target_include_directories(fileformatUtils
 
 target_link_libraries(fileformatUtils
 PUBLIC
-    OpenImageIO::OpenImageIO
-    OpenImageIO::OpenImageIO_Util
     tf
     sdf
     usd
@@ -129,6 +133,17 @@ PUBLIC
     arch
     ZLIB::ZLIB
 )
+
+if(USD_FILEFORMATS_ENABLE_OPENIMAGEIO)
+    target_compile_definitions(fileformatUtils PRIVATE USD_FILEFORMATS_ENABLE_OPENIMAGEIO)
+    target_link_libraries(fileformatUtils
+    PUBLIC
+        OpenImageIO::OpenImageIO
+        OpenImageIO::OpenImageIO_Util
+    )
+else()
+    target_link_libraries(fileformatUtils PRIVATE stb::stb)
+endif()
 
 if (USD_FILEFORMATS_ENABLE_PLY OR USD_FILEFORMATS_ENABLE_SPZ)
     target_link_libraries(fileformatUtils
