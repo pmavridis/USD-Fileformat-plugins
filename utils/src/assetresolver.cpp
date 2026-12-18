@@ -8,6 +8,10 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: a packaged asset is looked up while the cache
+is locked, since another thread may erase or refill its package's entry, and an
+image's buffer keeps its bytes alive after the cache drops them.
 */
 #include <fileformatutils/assetresolver.h>
 #include <fileformatutils/debugCodes.h>
@@ -25,26 +29,27 @@ namespace adobe::usd {
 class ImageArAsset : public ArAsset
 {
 public:
-    explicit ImageArAsset(const std::vector<uint8_t>&& data)
-      : _data(data) {};
-    const std::vector<uint8_t>& getData() const { return _data; }
-    virtual size_t GetSize() const override { return _data.size(); }
+    explicit ImageArAsset(std::vector<uint8_t>&& data)
+      : _data(std::make_shared<const std::vector<uint8_t>>(std::move(data))) {};
+    const std::vector<uint8_t>& getData() const { return *_data; }
+    virtual size_t GetSize() const override { return _data->size(); }
 
 private:
-    std::vector<uint8_t> _data;
+    // Shared with every buffer handed out, which outlives the cache's entry.
+    std::shared_ptr<const std::vector<uint8_t>> _data;
 
     virtual std::shared_ptr<const char> GetBuffer() const override
     {
-        return std::shared_ptr<const char>((const char*)_data.data(), [](const char*) {});
+        return std::shared_ptr<const char>(_data, (const char*)_data->data());
     }
 
     virtual size_t Read(void* buffer, size_t count, size_t offset) const override
     {
-        if (offset >= _data.size()) {
+        if (offset >= _data->size()) {
             return 0;
         }
-        count = std::min(count, _data.size() - offset);
-        memcpy(buffer, _data.data() + offset, count);
+        count = std::min(count, _data->size() - offset);
+        memcpy(buffer, _data->data() + offset, count);
         return count;
     }
 
@@ -101,13 +106,15 @@ AssetCacheSingleton::populateCache(const std::string& resolvedPackagePath,
     }
 }
 
-AssetMap*
-AssetCacheSingleton::acquireAssetMap(
+std::shared_ptr<ArAsset>
+AssetCacheSingleton::acquireAsset(
   const std::string& resolvedPackagePath,
   const std::string& resolvedPackagedPath,
   std::stringstream& ss,
   std::function<void(const std::string&, std::vector<adobe::usd::ImageAsset>&)> readCache)
 {
+    // The lookup stays under the lock: another thread's read of a package
+    // erases or refills entries, which would leave a pointer into one dangling.
     AssetMap* assetMap = nullptr;
     std::lock_guard<std::recursive_mutex> lock(mAssetCacheMutex);
 
@@ -132,7 +139,9 @@ AssetCacheSingleton::acquireAssetMap(
         populateCache(resolvedPackagePath, std::move(images));
         assetMap = &mAssetCache[resolvedPackagePath];
     }
-    return assetMap;
+    TF_DEBUG_MSG(UTIL_PACKAGE_RESOLVER, " : %s \n", resolvedPackagedPath.c_str());
+    auto asset = assetMap->assets.find(resolvedPackagedPath);
+    return asset != assetMap->assets.end() ? asset->second : std::shared_ptr<ArAsset>();
 }
 
 } // namespace adobe::usd
