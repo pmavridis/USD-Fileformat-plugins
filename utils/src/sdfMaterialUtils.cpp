@@ -8,6 +8,9 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: ND_UsdUVTexture_23 scale, bias and fallback
+are written as color4, as MaterialX declares them.
 */
 #include <fileformatutils/sdfMaterialUtils.h>
 
@@ -415,9 +418,10 @@ ShaderRegistry::ShaderRegistry()
         { TfToken("inputs:st"), SdfValueTypeNames->Float2 },
         { TfToken("inputs:wrapS"), SdfValueTypeNames->String },
         { TfToken("inputs:wrapT"), SdfValueTypeNames->String },
-        { TfToken("inputs:fallback"), SdfValueTypeNames->Float4 },
-        { TfToken("inputs:scale"), SdfValueTypeNames->Float4 },
-        { TfToken("inputs:bias"), SdfValueTypeNames->Float4 }
+        // MaterialX declares these color4 (libraries/bxdf/usd_preview_surface.mtlx)
+        { TfToken("inputs:fallback"), SdfValueTypeNames->Color4f },
+        { TfToken("inputs:scale"), SdfValueTypeNames->Color4f },
+        { TfToken("inputs:bias"), SdfValueTypeNames->Color4f }
     }, {
         { TfToken("outputs:r"), SdfValueTypeNames->Float },
         { TfToken("outputs:g"), SdfValueTypeNames->Float },
