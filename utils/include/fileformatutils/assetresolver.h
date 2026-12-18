@@ -8,6 +8,9 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: a packaged asset is looked up while the cache
+is locked, since another thread may erase or refill its package's entry.
 */
 #pragma once
 #include "pxr/usd/ar/packageResolver.h"
@@ -46,8 +49,9 @@ public:
     // add images to the asset cache
     void populateCache(const std::string& resolvedPackagePath, std::vector<ImageAsset>&& images);
 
-    // acquire the asset map for a specific package
-    AssetMap* acquireAssetMap(
+    // the asset at resolvedPackagedPath in a package, reading the package's
+    // images first if they are not cached; null if it has no such asset
+    std::shared_ptr<PXR_NS::ArAsset> acquireAsset(
       const std::string& resolvedPackagePath,
       const std::string& resolvedPackagedPath,
       std::stringstream& ss,

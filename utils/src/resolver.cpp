@@ -8,6 +8,9 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: a packaged asset is looked up while the cache
+is locked, since another thread may erase or refill its package's entry.
 */
 #include <fileformatutils/assetresolver.h>
 #include <fileformatutils/common.h>
@@ -68,7 +71,7 @@ Resolver::OpenAsset(const std::string& resolvedPackagePath, const std::string& r
     std::stringstream ss;
     ss << threadId;
 
-    AssetMap* assetMap = AssetCacheSingleton::getInstance().acquireAssetMap(
+    return AssetCacheSingleton::getInstance().acquireAsset(
       resolvedPackagePath,
       resolvedPackagedPath,
       ss,
@@ -76,14 +79,6 @@ Resolver::OpenAsset(const std::string& resolvedPackagePath, const std::string& r
           readCache(path,
                     images); // Assuming 'readCache' is a member function of the 'Resolver' class
       });
-    if (assetMap) {
-        TF_DEBUG_MSG(UTIL_PACKAGE_RESOLVER, " : %s \n", resolvedPackagedPath.c_str());
-        auto it = assetMap->assets.find(resolvedPackagedPath);
-        if (it != assetMap->assets.end()) {
-            return it->second;
-        }
-    }
-    return std::shared_ptr<ArAsset>();
 }
 
 void
