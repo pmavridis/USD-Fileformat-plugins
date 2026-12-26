@@ -8,6 +8,9 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: the files a glTF file names are reported as external asset
+dependencies.
 */
 #include "fileFormat.h"
 #include "debugCodes.h"
@@ -237,6 +240,35 @@ UsdGltfFileFormat::ReadFromString(SdfLayer* layer, const std::string& str) const
       FILE_FORMAT_GLTF, "Total time: %ld ms\n", static_cast<long int>(w.GetMilliseconds()));
 
     return true;
+}
+
+std::set<std::string>
+UsdGltfFileFormat::GetExternalAssetDependencies(const SdfLayer& layer) const
+{
+    std::set<std::string> files;
+    // Files beside a glTF file are only read when it is on disk itself
+    const std::string& path = layer.GetResolvedPath().GetPathString();
+    if (path.empty() || ArIsPackageRelativePath(path)) {
+        return files;
+    }
+
+    // Reading the layer left the names as the file has them, URI encoded, its own name first
+    const VtDictionary metadata = layer.GetCustomLayerData();
+    const VtValue* value = metadata.GetValueAtPath("filenames");
+    if (!value || !value->IsHolding<VtArray<std::string>>()) {
+        return files;
+    }
+    const VtArray<std::string>& names = value->UncheckedGet<VtArray<std::string>>();
+    const std::string folder = TfGetPathName(path);
+    for (size_t i = 1; i < names.size(); ++i) {
+        std::string name;
+        // An address on the web is no file
+        if (names[i].find("://") == std::string::npos &&
+            tinygltf::URIDecode(names[i], &name, nullptr) && !name.empty()) {
+            files.insert(TfNormPath(TfIsRelativePath(name) ? folder + name : name));
+        }
+    }
+    return files;
 }
 
 bool

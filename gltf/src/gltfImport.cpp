@@ -8,6 +8,8 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: the metadata's file names include images no material uses.
 */
 #include "gltfImport.h"
 #include "debugCodes.h"
@@ -566,10 +568,6 @@ importImage(ImportGltfContext& ctx,
 
     const std::string uriStem = TfStringGetBeforeSuffix(TfGetBaseName(image.uri));
     const std::string uriExtension = TfGetExtension(image.uri);
-    // Add uri to list of filenames exported as metadata
-    if (!image.uri.empty()) {
-        ctx.filenames.push_back(image.uri);
-    }
     usdImage.name = !image.name.empty() ? image.name
                     : !uriStem.empty()  ? uriStem
                                         : materialName + "_" + imageName;
@@ -4276,6 +4274,12 @@ importGltf(const ImportGltfOptions& options,
         // Filter out uris which are data references (ie the uri starts with "data:")
         if (!buffer.uri.empty() && buffer.uri.compare(0, 5, "data:", 5) != 0) {
             ctx.filenames.push_back(buffer.uri);
+        }
+    }
+    // Every image, used by a material or not. The uri of an embedded one is empty
+    for (const tinygltf::Image& image : model.images) {
+        if (!image.uri.empty()) {
+            ctx.filenames.push_back(image.uri);
         }
     }
 
