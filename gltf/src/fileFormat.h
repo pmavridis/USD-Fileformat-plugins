@@ -8,6 +8,8 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: GetExternalAssetDependencies.
 */
 #pragma once
 #include "api.h"
@@ -98,6 +100,11 @@ public:
       const std::string& filePath,
       const std::string& comment = std::string(),
       const FileFormatArguments& args = FileFormatArguments()) const override;
+
+    // The buffers and images the glTF file names as files of their own, so that USD's packaging and
+    // dependency functions take them along. A named file that is missing is among them.
+    virtual std::set<std::string> GetExternalAssetDependencies(
+      const SdfLayer& layer) const override;
 
 protected:
     static const TfToken assetsPathToken;
