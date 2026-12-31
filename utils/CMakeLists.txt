@@ -152,6 +152,7 @@ if (USD_FILEFORMATS_ENABLE_PLY OR USD_FILEFORMATS_ENABLE_SPZ)
     PRIVATE
         SphericalHarmonics::SphericalHarmonics
     )
+    target_compile_definitions(fileformatUtils PRIVATE USD_FILEFORMATS_ENABLE_SPHERICAL_HARMONICS)
 endif()
 
 if(USD_FILEFORMATS_BUILD_TESTS)

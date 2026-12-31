@@ -8,12 +8,17 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: google/spherical-harmonics is optional.
 */
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fileformatutils/gsplatHelper.h>
+#include <pxr/base/tf/diagnostic.h>
+#ifdef USD_FILEFORMATS_ENABLE_SPHERICAL_HARMONICS
 #include <sh/spherical_harmonics.h>
+#endif
 
 using namespace PXR_NS;
 
@@ -66,6 +71,7 @@ rotatePointSphericalHarmonics(const std::vector<Primvar<float>>& inSH,
         numPointsCompleteSH = std::min(numPointsCompleteSH, inSH[shIndex].values.size());
     }
 
+#ifdef USD_FILEFORMATS_ENABLE_SPHERICAL_HARMONICS
     if (1.0f - std::abs(rotation.GetReal()) > 1e-6f) {
         // The rotation is not an identity, so we need to rotate the SH coefficients.
         std::vector<size_t> shDataOffset(outSH.size());
@@ -111,7 +117,14 @@ rotatePointSphericalHarmonics(const std::vector<Primvar<float>>& inSH,
                 }
             }
         }
-    } else {
+    } else
+#else
+    if (1.0f - std::abs(rotation.GetReal()) > 1e-6f) {
+        TF_WARN("Splats are written with their view-dependent color not rotated: this build has no "
+                "spherical harmonics library");
+    }
+#endif
+    {
         // The rotation is an identity, so we can skip the rotation and just copy the SH
         // coefficients.
         for (size_t shIndex = 0; shIndex < outSH.size(); shIndex++) {
