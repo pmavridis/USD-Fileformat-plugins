@@ -8,6 +8,9 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: a file that cannot be read is an error, not an
+empty layer, and binary data is read without a copy of the file.
 */
 #include "fileFormat.h"
 
@@ -24,11 +27,13 @@ governing permissions and limitations under the License.
 #include <happly.h>
 
 #include <pxr/base/tf/fileUtils.h>
+#include <pxr/usd/ar/asset.h>
+#include <pxr/usd/ar/resolver.h>
 
-#include <filesystem>
-#include <fstream>
 #include <iterator>
+#include <memory>
 #include <sstream>
+#include <streambuf>
 #include <string>
 
 using namespace adobe::usd;
@@ -307,6 +312,32 @@ preparePlyStreamForHapply(std::istream& in, std::istringstream& out)
     return true;
 }
 
+// Reads bytes that are in memory, without copying them.
+class BufferReader : public std::streambuf
+{
+public:
+    BufferReader(const char* data, size_t size)
+    {
+        char* begin = const_cast<char*>(data);
+        setg(begin, begin, begin + size);
+    }
+};
+
+// Whether the header says that the data is binary.
+bool
+isBinaryPly(const char* data, size_t size)
+{
+    BufferReader reader(data, size);
+    std::istream in(&reader);
+    std::string line;
+    for (int i = 0; i < 100 && std::getline(in, line); ++i) {
+        if (line.rfind("format ", 0) == 0) {
+            return line.rfind("format binary", 0) == 0;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 bool
@@ -327,28 +358,30 @@ UsdPlyFileFormat::Read(SdfLayer* layer, const std::string& resolvedPath, bool me
         options.importGsplatClippingBox = data->gsplatsClippingBox;
         WriteLayerOptions layerOptions(*data);
 
-        // Since the resolved path may contain non-ascii characters, we convert the string
-        // path to a filesystem path and then use it to create an ifstream we can then pass to
-        // the PLYData constructor.
-        const auto filePath = std::filesystem::u8path(resolvedPath);
-        std::ifstream inStream(filePath, std::ios::binary);
-        if (!inStream.is_open()) {
-            TF_DEBUG_MSG(FILE_FORMAT_PLY, "Failed to open %s\n", resolvedPath.c_str());
-        }
+        // Opened through Ar, which takes any path and one within a package, and maps the file
+        const std::shared_ptr<ArAsset> asset =
+          ArGetResolver().OpenAsset(ArResolvedPath(resolvedPath));
+        const std::shared_ptr<const char> buffer = asset ? asset->GetBuffer() : nullptr;
+        GUARD(buffer != nullptr, "Failed to open %s", resolvedPath.c_str());
+        BufferReader reader(buffer.get(), asset->GetSize());
+        std::istream inStream(&reader);
 
         // happly parses attacker-controlled data directly and is not memory-safe on malformed
         // input (unchecked token indexing -> null deref, unbounded blank-line skip at EOF ->
         // hang). Neither failure is a catchable exception, so sanitize/validate the stream
         // before handing it over. A truncated ASCII file is rejected with a warning here.
+        // Binary data needs none of it, and is read where it is: splats can be gigabytes.
+        const bool isBinary = isBinaryPly(buffer.get(), asset->GetSize());
         std::istringstream sanitizedStream;
-        if (!preparePlyStreamForHapply(inStream, sanitizedStream)) {
-            TF_WARN("Skipping malformed PLY '%s': a data row is shorter than the header "
-                    "requires, or the data section is truncated",
-                    resolvedPath.c_str());
-            w.Stop();
-            return true;
+        if (!isBinary && !preparePlyStreamForHapply(inStream, sanitizedStream)) {
+            TF_RUNTIME_ERROR("Malformed PLY '%s': a data row is shorter than the header "
+                             "requires, or the data section is truncated",
+                             resolvedPath.c_str());
+            return false;
         }
-        PLYData ply(sanitizedStream);
+        PLYData ply(isBinary ? inStream : sanitizedStream);
+        // happly does not look whether a read came short
+        GUARD(!isBinary || inStream, "Truncated PLY '%s'", resolvedPath.c_str());
 
         GUARD(importPly(options, ply, usd), "Error translating PLY to USD\n");
         GUARD(
@@ -356,7 +389,8 @@ UsdPlyFileFormat::Read(SdfLayer* layer, const std::string& resolvedPath, bool me
             layerOptions, usd, layer, layerData, fileType, DEBUG_TAG, SdfFileFormat::_SetLayerData),
           "Error writing to the USD layer\n");
     } catch (std::exception& e) {
-        TF_DEBUG_MSG(FILE_FORMAT_PLY, "Failed to open %s: %s\n", resolvedPath.c_str(), e.what());
+        TF_RUNTIME_ERROR("Failed to read %s: %s", resolvedPath.c_str(), e.what());
+        return false;
     }
     w.Stop();
     TF_DEBUG_MSG(FILE_FORMAT_PLY, "Total time: %ld\n", static_cast<long int>(w.GetMilliseconds()));

@@ -8,6 +8,9 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: a file is opened through Ar, and one that cannot
+be read is an error, not an empty layer.
 */
 #include "fileFormat.h"
 
@@ -23,6 +26,8 @@ governing permissions and limitations under the License.
 #include <load-spz.h>
 
 #include <pxr/base/tf/fileUtils.h>
+#include <pxr/usd/ar/asset.h>
+#include <pxr/usd/ar/resolver.h>
 
 using namespace adobe::usd;
 using namespace spz;
@@ -119,14 +124,23 @@ UsdSpzFileFormat::Read(SdfLayer* layer, const std::string& resolvedPath, bool me
         // the loader will convert from that source system to the target system specified here.
         unpackOptions.to = importSpzOptions.importGsplatWithZup ? spz::CoordinateSystem::RFU
                                                                 : spz::CoordinateSystem::RUB;
-        GaussianCloud gaussianCloud = loadSpz(resolvedPath, unpackOptions);
+        // Opened through Ar, which takes any path and one within a package
+        const std::shared_ptr<ArAsset> asset =
+          ArGetResolver().OpenAsset(ArResolvedPath(resolvedPath));
+        const std::shared_ptr<const char> buffer = asset ? asset->GetBuffer() : nullptr;
+        GUARD(buffer != nullptr, "Failed to open %s", resolvedPath.c_str());
+        GaussianCloud gaussianCloud = loadSpz(
+          reinterpret_cast<const uint8_t*>(buffer.get()), asset->GetSize(), unpackOptions);
+        // The library says no more than an empty cloud when it cannot read a file
+        GUARD(gaussianCloud.numPoints > 0, "%s has no splats or is not SPZ", resolvedPath.c_str());
         GUARD(importSpz(importSpzOptions, gaussianCloud, usd), "Error translating SPZ to USD\n");
         GUARD(
           writeLayer(
             layerOptions, usd, layer, layerData, fileType, DEBUG_TAG, SdfFileFormat::_SetLayerData),
           "Error writing to the USD layer\n");
     } catch (std::exception& e) {
-        TF_DEBUG_MSG(FILE_FORMAT_SPZ, "Failed to open %s: %s\n", resolvedPath.c_str(), e.what());
+        TF_RUNTIME_ERROR("Failed to read %s: %s", resolvedPath.c_str(), e.what());
+        return false;
     }
     w.Stop();
     TF_DEBUG_MSG(FILE_FORMAT_SPZ, "Total time: %ld\n", static_cast<long int>(w.GetMilliseconds()));
