@@ -262,10 +262,9 @@ UsdGltfFileFormat::GetExternalAssetDependencies(const SdfLayer& layer) const
     const std::string folder = TfGetPathName(path);
     for (size_t i = 1; i < names.size(); ++i) {
         std::string name;
-        // An address on the web is no file
-        if (names[i].find("://") == std::string::npos &&
-            tinygltf::URIDecode(names[i], &name, nullptr) && !name.empty()) {
-            files.insert(TfNormPath(TfIsRelativePath(name) ? folder + name : name));
+        // Only what the reader accepts: no web address, and no file outside the folder
+        if (tinygltf::URIDecode(names[i], &name, nullptr) && !isUnsafeExternalUri(name, folder)) {
+            files.insert(TfNormPath(folder + name));
         }
     }
     return files;

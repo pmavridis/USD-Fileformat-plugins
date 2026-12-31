@@ -8,6 +8,8 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: isUnsafeExternalUri can be called from the file format.
 */
 #include "gltf.h"
 #include "debugCodes.h"
@@ -285,6 +287,8 @@ namespace {
 // Replaces the upstream default of 2 GB.
 constexpr size_t MAX_EXTERNAL_FILE_SIZE = static_cast<size_t>(512) * 1024 * 1024;
 
+} // anonymous namespace
+
 // Reject external-resource URIs that could reach files outside the asset's base directory.
 //
 // Known limitations (threat-model boundaries, accepted by design):
@@ -310,6 +314,8 @@ isUnsafeExternalUri(const std::string& uri, const std::string& baseDir)
     return hasControlCharacters(uri) || hasRemoteScheme(uri) || isAbsolutePathFromAnyOS(uri) ||
            hasParentTraversal(uri);
 }
+
+namespace {
 
 struct GltfUriValidationData
 {

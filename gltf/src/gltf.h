@@ -37,6 +37,11 @@ struct WriteGltfOptions
 const tinygltf::Image*
 getImage(const tinygltf::Model* model, size_t textureIndex);
 
+// Whether an image or buffer URI, decoded, may reach files outside `baseDir`. Such a file is not
+// read.
+bool
+isUnsafeExternalUri(const std::string& uri, const std::string& baseDir);
+
 bool
 readGltfFromMemory(tinygltf::Model& gltf,
                    const std::string& baseDir,
