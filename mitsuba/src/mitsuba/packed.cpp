@@ -53,6 +53,10 @@ class Cursor {
     return true;
   }
 
+  // Whether the bytes left can hold `size` ones, compressed at most 255 times. To be asked before
+  // memory is taken for an array, whose size is only what a header claims.
+  bool CanHold(size_t size) const { return size / 256 <= bytes_.size(); }
+
   // Decompresses the array that follows, which must hold `size` bytes.
   bool ReadArray(void* out, size_t size) {
     uint64_t total = 0;
@@ -78,8 +82,7 @@ class Cursor {
 
   template <typename T>
   bool ReadArray(std::vector<T>* out, size_t count) {
-    // Compressed at most 255 times, so a header cannot ask for more than the entry can hold.
-    if (count * sizeof(T) / 256 > bytes_.size()) return false;
+    if (!CanHold(count * sizeof(T))) return false;
     out->resize(count);
     return ReadArray(out->data(), count * sizeof(T));
   }
@@ -154,6 +157,7 @@ const PackedFile* PackedFiles::Get(const Element& el, const std::string& name,
   *error = "the container needs a file location for the scene and none is known";
   if (!options_.mapper || options_.source_path.empty()) return nullptr;
   namespace fs = std::filesystem;
+  std::vector<std::string> paths;
   for (const std::string& dir : tree_.file_dirs[static_cast<size_t>(el.file)]) {
     const std::string path = (fs::u8path(dir) / fs::u8path(name)).lexically_normal().u8string();
     auto it = files_.find(path);
@@ -165,7 +169,9 @@ const PackedFile* PackedFiles::Get(const Element& el, const std::string& name,
     }
     if (it->second.first) return it->second.first.get();
     *error = it->second.second;
+    paths.push_back(path);
   }
+  if (options_.unread) options_.unread(paths);
   return nullptr;
 }
 
@@ -296,7 +302,7 @@ bool PackedTextureToKtx2(std::string_view entry, std::string* ktx2, std::string*
   for (size_t i = 0; i < levels.size(); ++i) {
     const size_t w = std::max(1u, t.width >> i), h = std::max(1u, t.height >> i);
     size_t size = 0;
-    if (!in.ArraySize(&size) || size != (w + 3) / 4 * ((h + 3) / 4) * block)
+    if (!in.ArraySize(&size) || size != (w + 3) / 4 * ((h + 3) / 4) * block || !in.CanHold(size))
       return Fail(error, "the packed texture is truncated or malformed");
     levels[i].resize(size);
     if (!in.ReadArray(levels[i].data(), size))

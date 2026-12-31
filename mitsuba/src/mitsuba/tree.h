@@ -43,6 +43,8 @@ struct ParseOptions {
   // Opens .packed containers, which are too large to read whole. Null: none
   // can be read.
   FileMapper mapper;
+  // Told of a mesh file or container that could not be read, with every path tried. May be null.
+  std::function<void(const std::vector<std::string>& paths)> unread;
   // The resolved path of the root file; relative <include> and mesh paths are
   // resolved against its folder. Empty for text without a location.
   std::string source_path;

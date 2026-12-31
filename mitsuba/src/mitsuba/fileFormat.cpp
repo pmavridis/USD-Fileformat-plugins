@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include <pxr/base/tf/diagnostic.h>
+#include <pxr/base/tf/fileUtils.h>
 #include <pxr/base/tf/pathUtils.h>
 #include <pxr/base/tf/registryManager.h>
 #include <pxr/base/tf/stringUtils.h>
@@ -155,6 +156,14 @@ bool UsdMitsubaFileFormat::ReadText(SdfLayer* layer, const std::string& text,
     if (!map(path, bytes, error)) return false;
     record(path);
     return true;
+  };
+  parse.unread = [&record](const std::vector<std::string>& paths) {
+    // One that is there but malformed was read, and one that is refused is not to be looked for.
+    for (const std::string& path : paths)
+      if (!usd_scene_import::NetworkPathRefusal(path).empty() ||
+          !usd_scene_import::LocalFileRefusal(path).empty() || TfPathExists(path))
+        return;
+    if (!paths.empty()) record(paths.front());
   };
   const bool ok = usd_mitsuba::ParseMitsubaScene(text, parse, &scene, &problems);
   // refuse: anything the conversion would drop or replace refuses the file.

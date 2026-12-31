@@ -52,7 +52,8 @@ class UsdMitsubaFileFormat : public SdfFileFormat {
   bool Read(SdfLayer* layer, const std::string& resolvedPath, bool metadataOnly) const override;
   bool ReadFromString(SdfLayer* layer, const std::string& str) const override;
 
-  // The files Read took values from: includes, meshes and .packed containers.
+  // The files Read took values from: includes, meshes and .packed containers. Of these, a mesh or
+  // container that is missing too, where the scene's own folder would have it.
   std::set<std::string> GetExternalAssetDependencies(const SdfLayer& layer) const override;
 
   // Text output through the usda format (usdcat, ExportToString).

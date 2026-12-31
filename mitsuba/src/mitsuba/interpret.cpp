@@ -77,6 +77,7 @@ struct Interpreter {
     const Element* el = nullptr;
     std::string_view entry;
     bool flat = false, flip_texcoords = false, flip_normals = false;
+    bool computed_normals = false;  // rather than stored ones
     MeshData mesh;
     std::string error;
   };
@@ -193,11 +194,14 @@ struct Interpreter {
       return false;
     }
     std::string last;
+    std::vector<std::string> paths;
     for (const std::string& dir : tree.file_dirs[static_cast<size_t>(el.file)]) {
       const std::string path =
           (fs::u8path(dir) / fs::u8path(name)).lexically_normal().u8string();
       if (options.reader(path, usd_scene_import::kMaxMeshBytes, bytes, &last)) return true;
+      paths.push_back(path);
     }
+    if (options.unread) options.unread(paths);
     *error = last;
     return false;
   }
@@ -296,6 +300,7 @@ struct Interpreter {
       for (auto& uv : mesh.uvs) uv[1] = 1.0f - uv[1];
     // The scene's face_normals decides where it is given.
     p->flat = FindProp(*p->el, "face_normals") ? p->flat : stored_flat;
+    p->computed_normals = p->flat || mesh.normals.empty();
     if (p->flat) SetFlatNormals(&mesh);
     else if (mesh.normals.empty()) usd_scene_import::SmoothNormals(&mesh, 180.0);
     if (p->flip_normals) FlipNormals(&mesh);
@@ -316,7 +321,7 @@ struct Interpreter {
         if (s.packed_mesh >= 0) {
           PackedMesh& p = packed_meshes[static_cast<size_t>(s.packed_mesh)];
           if (!p.error.empty()) continue;
-          s.mirror_turns_normals = p.flat;
+          s.mirror_turns_normals = p.computed_normals;
           s.mesh = std::move(p.mesh);
         }
         if (&(*shapes)[kept] != &s) (*shapes)[kept] = std::move(s);

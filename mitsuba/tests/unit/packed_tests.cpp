@@ -10,6 +10,7 @@
 
 #include "mitsuba/expression.h"
 #include "mitsuba/packed.h"
+#include "test_helpers.h"
 #include "test_support.h"
 
 using namespace usd_mitsuba;
@@ -39,9 +40,9 @@ void PutArray(std::string* out, const std::string& bytes) {
 }
 
 // Two triangles over four vertices, with normals, texture coordinates and one attribute.
-std::string MeshEntry(uint32_t last_index = 3) {
+std::string MeshEntry(uint32_t last_index = 3, bool normals = true) {
   std::string e = "MESH";
-  for (uint32_t v : {1u, 0x5u, 4u, 2u, 4u, 0u, 1u}) Put(&e, v);
+  for (uint32_t v : {1u, normals ? 0x5u : 0x4u, 4u, 2u, 4u, 0u, 1u}) Put(&e, v);
   const std::string name = "vertex_wear";
   Put<uint32_t>(&e, static_cast<uint32_t>(name.size()));
   e += name;
@@ -162,6 +163,43 @@ TEST(PackedMeshesThatAreCutOrIndexPastTheirVerticesAreRefused) {
   CHECK(!ReadPackedMesh(MeshEntry(4), &mesh, &flat, &error));
 }
 
+TEST(AMirrorTurnsTheComputedNormalsOfAPackedMesh) {
+  helpers::MemoryFiles files;
+  files.files["d/quad.obj"] =
+      "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 0 0.25\nvt 1 0.25\n"
+      "f 1/1 2/2 3/3\nf 2/2 4/4 3/3\n";
+  // Whether the normal map of a mirrored shape has its green axis reversed.
+  auto flips = [&](const std::string& shape, const std::string& entry) -> bool {
+    ParseOptions options = files.Options();
+    options.mapper = [&](const std::string&, FileBytes* bytes, std::string*) {
+      *bytes = Container({{"quad", entry}});
+      return true;
+    };
+    SceneDescription scene;
+    Problems problems;
+    CHECK(ParseMitsubaScene(
+        "<scene version=\"3.0.0\">" + shape +
+            "<boolean name=\"flip_tex_coords\" value=\"true\"/>"
+            "<transform name=\"to_world\"><scale x=\"-1\"/></transform>"
+            "<bsdf type=\"normalmap\"><texture name=\"normalmap\" type=\"bitmap\">"
+            "<string name=\"filename\" value=\"n.png\"/><boolean name=\"raw\" value=\"true\"/>"
+            "</texture><bsdf type=\"diffuse\"/></bsdf></shape></scene>",
+        options, &scene, &problems));
+    CHECK_EQ(scene.shapes.size(), size_t(1));
+    for (const auto& material : scene.materials)
+      if (const SurfaceInput* normal = material.surface.Find("geometry_normal"))
+        return normal->value.texture->flip_bitangent;
+    CHECK(false);
+    return false;
+  };
+  const std::string packed =
+      "<shape type=\"packed\"><string name=\"filename\" value=\"m.packed\"/>";
+  const bool obj = flips(
+      "<shape type=\"obj\"><string name=\"filename\" value=\"quad.obj\"/>", MeshEntry());
+  CHECK_EQ(flips(packed, MeshEntry(3, false)), obj);
+  CHECK_EQ(flips(packed, MeshEntry()), !obj);
+}
+
 TEST(PackedTexturesKeepTheirBlocksInAKtx2File) {
   std::string ktx2, error;
   CHECK(PackedTextureToKtx2(TextureEntry(7, 1, 10, 6), &ktx2, &error));
@@ -180,6 +218,11 @@ TEST(PackedTexturesKeepTheirBlocksInAKtx2File) {
   CHECK(!PackedTextureToKtx2(TextureEntry(6, 0, 4, 4), &ktx2, &error));
   const std::string cut = TextureEntry(5, 0, 8, 8);
   CHECK(!PackedTextureToKtx2(cut.substr(0, cut.size() - 3), &ktx2, &error));
+  // A header alone that asks for 4 GB, whose block would be read next.
+  std::string claim = TextureEntry(7, 1, 4, 4).substr(0, 12);
+  for (uint32_t side : {65536u, 65536u}) Put(&claim, side);
+  Put<uint64_t>(&claim, uint64_t(1) << 32);
+  CHECK(!PackedTextureToKtx2(claim, &ktx2, &error));
 }
 
 TEST(MathExpressionsFollowCsPrecedence) {
