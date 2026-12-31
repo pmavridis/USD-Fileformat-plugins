@@ -10,7 +10,7 @@ OF ANY KIND, either express or implied. See the License for the specific languag
 governing permissions and limitations under the License.
 
 Modified by Pavlos Mavridis, 2026: a file that cannot be read is an error, not an
-empty layer, and binary data is read without a copy of the file.
+empty layer, and binary data is checked against the header and read without a copy.
 */
 #include "fileFormat.h"
 
@@ -30,11 +30,14 @@ empty layer, and binary data is read without a copy of the file.
 #include <pxr/usd/ar/asset.h>
 #include <pxr/usd/ar/resolver.h>
 
-#include <iterator>
+#include <algorithm>
+#include <cstring>
 #include <memory>
 #include <sstream>
 #include <streambuf>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 using namespace adobe::usd;
 using namespace happly;
@@ -112,11 +115,13 @@ UsdPlyFileFormat::CanRead(const std::string& filePath) const
 
 namespace {
 
-// A single header-declared property. List properties carry a leading count token in each data
-// row followed by that many value tokens; scalar properties are a single token.
+// A single header-declared property. List properties carry a leading count in each data row
+// followed by that many values; scalar properties are a single value. Sizes are in bytes.
 struct PlyPropertySpec
 {
     bool isList = false;
+    size_t size = 0;
+    size_t countSize = 0;
 };
 
 // A single header-declared element: its instance count and its ordered properties.
@@ -124,6 +129,20 @@ struct PlyElementSpec
 {
     unsigned long long count = 0;
     std::vector<PlyPropertySpec> properties;
+};
+
+struct PlyHeader
+{
+    enum class Format
+    {
+        Unknown,
+        Ascii,
+        LittleEndian,
+        BigEndian
+    };
+    Format format = Format::Unknown;
+    std::vector<PlyElementSpec> elements;
+    size_t end = 0; // offset just past the end_header line
 };
 
 // Split a data line into tokens the same way happly does: on the space character only, with
@@ -157,6 +176,117 @@ splitPlyTokens(const std::string& line)
     return tokens;
 }
 
+// The bytes of a property type, 0 for one that happly does not read.
+size_t
+plyTypeSize(const std::string& type)
+{
+    static const std::unordered_map<std::string, size_t> sizes = {
+        { "char", 1 },  { "int8", 1 },   { "uchar", 1 },   { "uint8", 1 },  { "short", 2 },
+        { "int16", 2 }, { "ushort", 2 }, { "uint16", 2 },  { "int", 4 },    { "int32", 4 },
+        { "uint", 4 },  { "uint32", 4 }, { "float", 4 },   { "float32", 4 }, { "double", 8 },
+        { "float64", 8 }
+    };
+    const auto it = sizes.find(type);
+    return it == sizes.end() ? 0 : it->second;
+}
+
+// Reads the header (always ASCII, ended by "end_header"). Returns false for one that happly would
+// refuse, or read differently, so that the checks of the data below hold for what happly reads.
+bool
+readPlyHeader(const char* data, size_t size, PlyHeader& header)
+{
+    size_t pos = 0;
+    while (pos < size) {
+        const char* begin = data + pos;
+        const char* nl = static_cast<const char*>(std::memchr(begin, '\n', size - pos));
+        const std::string line(begin, nl ? nl : data + size);
+        pos += line.size() + (nl ? 1 : 0);
+        const std::vector<std::string> tokens = splitPlyTokens(line);
+
+        if (tokens.empty() || line.rfind("comment", 0) == 0 || line.rfind("obj_info", 0) == 0) {
+            continue;
+        }
+        const std::string& keyword = tokens[0];
+        if (keyword == "format" && tokens.size() == 3) {
+            header.format = tokens[1] == "ascii"                  ? PlyHeader::Format::Ascii
+                            : tokens[1] == "binary_little_endian" ? PlyHeader::Format::LittleEndian
+                            : tokens[1] == "binary_big_endian"    ? PlyHeader::Format::BigEndian
+                                                                  : PlyHeader::Format::Unknown;
+        } else if (keyword == "element" && tokens.size() == 3) {
+            PlyElementSpec elem;
+            std::istringstream(tokens[2]) >> elem.count;
+            header.elements.push_back(elem);
+        } else if (keyword == "property" && !header.elements.empty()) {
+            PlyPropertySpec prop;
+            prop.isList = tokens.size() == 5 && tokens[1] == "list";
+            if (!prop.isList && tokens.size() != 3) {
+                return false;
+            }
+            prop.size = plyTypeSize(tokens[prop.isList ? 3 : 1]);
+            prop.countSize = prop.isList ? plyTypeSize(tokens[2]) : 0;
+            if (prop.size == 0 || (prop.isList && prop.countSize == 0)) {
+                return false;
+            }
+            header.elements.back().properties.push_back(prop);
+        } else if (keyword == "end_header") {
+            header.end = pos;
+            return header.format != PlyHeader::Format::Unknown;
+        } else if (keyword != "ply") {
+            return false;
+        }
+    }
+    return false;
+}
+
+// Whether the file holds all the binary data its header declares. happly reserves and loops over
+// what the header and the list counts say without looking.
+bool
+hasAllBinaryPlyData(const PlyHeader& header, const char* data, size_t size)
+{
+    size_t pos = header.end;
+    const auto skip = [&](unsigned long long count, size_t bytes) {
+        if (count > (size - pos) / bytes) {
+            return false;
+        }
+        pos += static_cast<size_t>(count) * bytes;
+        return true;
+    };
+    for (const PlyElementSpec& elem : header.elements) {
+        size_t rowSize = 0;
+        bool hasList = false;
+        for (const PlyPropertySpec& prop : elem.properties) {
+            rowSize += prop.size;
+            hasList |= prop.isList;
+        }
+        if (!hasList) {
+            if (rowSize == 0 ? elem.count > 0 : !skip(elem.count, rowSize)) {
+                return false;
+            }
+            continue;
+        }
+        for (unsigned long long row = 0; row < elem.count; ++row) {
+            for (const PlyPropertySpec& prop : elem.properties) {
+                unsigned long long count = 1;
+                if (prop.isList) {
+                    const auto* bytes = reinterpret_cast<const unsigned char*>(data) + pos;
+                    if (!skip(1, prop.countSize)) {
+                        return false;
+                    }
+                    count = 0;
+                    for (size_t i = 0; i < prop.countSize; ++i) {
+                        const bool isBig = header.format == PlyHeader::Format::BigEndian;
+                        count = count << 8 | bytes[isBig ? i : prop.countSize - 1 - i];
+                    }
+                }
+                if (!skip(count, prop.size)) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 // happly's ASCII data parser is not memory-safe on malformed input. parseNext() indexes the
 // per-line token vector without a bounds check, so a row with too few tokens reads past the
 // end: a whitespace-only row (e.g. the bare "\r" a CRLF blank line becomes) tokenizes to zero
@@ -169,67 +299,18 @@ splitPlyTokens(const std::string& line)
 // Validate the ASCII body against the header up front so only well-formed data reaches happly:
 // blank lines are dropped, every data row is checked to carry enough tokens for its element's
 // properties (including each list property's count prefix and values), and a data section that
-// is shorter than the header declares is rejected. Binary files, and headers we cannot make
-// sense of, are passed through untouched; happly's own header validation throws on those, which
-// the caller already catches.
+// is shorter than the header declares is rejected.
 //
 // Returns false when the ASCII data section is malformed or truncated (the caller should reject
 // the file). On success `out` holds the stream to hand to happly.
 bool
-preparePlyStreamForHapply(std::istream& in, std::istringstream& out)
+preparePlyStreamForHapply(const PlyHeader& header,
+                          const char* data,
+                          size_t size,
+                          std::istringstream& out)
 {
-    const std::string content((std::istreambuf_iterator<char>(in)),
-                              std::istreambuf_iterator<char>());
-
-    // Walk the header (always ASCII, terminated by "end_header"), capturing the format and the
-    // ordered element/property layout.
-    bool sawFormat = false;
-    bool isAscii = false;
-    std::vector<PlyElementSpec> elements;
-    size_t headerEnd = std::string::npos; // offset just past the end_header line
-
-    size_t pos = 0;
-    while (pos < content.size()) {
-        const size_t nl = content.find('\n', pos);
-        const size_t lineEnd = (nl == std::string::npos) ? content.size() : nl;
-        const size_t next = (nl == std::string::npos) ? content.size() : nl + 1;
-        const std::vector<std::string> tokens = splitPlyTokens(content.substr(pos, lineEnd - pos));
-        pos = next;
-
-        if (tokens.empty()) {
-            continue;
-        }
-        const std::string& keyword = tokens[0];
-        if (keyword == "format") {
-            isAscii = (tokens.size() >= 2 && tokens[1] == "ascii");
-            sawFormat = true;
-        } else if (keyword == "element") {
-            PlyElementSpec elem;
-            if (tokens.size() >= 3) {
-                std::istringstream(tokens[2]) >> elem.count;
-            }
-            elements.push_back(elem);
-        } else if (keyword == "property") {
-            // A property before any element is a malformed header; bail to happly, which
-            // rejects it by throwing.
-            if (elements.empty()) {
-                headerEnd = std::string::npos;
-                break;
-            }
-            PlyPropertySpec prop;
-            prop.isList = (tokens.size() >= 2 && tokens[1] == "list");
-            elements.back().properties.push_back(prop);
-        } else if (keyword == "end_header") {
-            headerEnd = next;
-            break;
-        }
-    }
-
-    // If the header is not a well-formed ASCII header, let happly parse (and reject) it.
-    if (headerEnd == std::string::npos || !sawFormat || !isAscii) {
-        out.str(std::move(content));
-        return true;
-    }
+    const std::string content(data, size);
+    const std::vector<PlyElementSpec>& elements = header.elements;
 
     // Rebuild the sanitized stream in a single pass: emit the verbatim header, then append each
     // non-blank data line (trailing CR stripped) directly into `result` while validating, in
@@ -238,7 +319,7 @@ preparePlyStreamForHapply(std::istream& in, std::istringstream& out)
     // container (and its full-size copy) that a collect-then-rebuild pass would need.
     std::string result;
     result.reserve(content.size());
-    result.append(content, 0, headerEnd);
+    result.append(content, 0, header.end);
 
     // Validation cursor over the declared element/property layout. atDeclaredEnd() advances past
     // exhausted (and zero-count) elements so `elemIdx` always names an element still expecting a
@@ -254,7 +335,7 @@ preparePlyStreamForHapply(std::istream& in, std::istringstream& out)
         return elemIdx >= elements.size();
     };
 
-    pos = headerEnd;
+    size_t pos = header.end;
     while (pos < content.size()) {
         const size_t nl = content.find('\n', pos);
         const size_t lineEnd = (nl == std::string::npos) ? content.size() : nl;
@@ -312,31 +393,33 @@ preparePlyStreamForHapply(std::istream& in, std::istringstream& out)
     return true;
 }
 
-// Reads bytes that are in memory, without copying them.
+// Reads bytes that are in memory, without copying them, in parts whose size fits the int that
+// some standard libraries count in.
 class BufferReader : public std::streambuf
 {
 public:
     BufferReader(const char* data, size_t size)
+      : _next(const_cast<char*>(data))
+      , _end(_next + size)
     {
-        char* begin = const_cast<char*>(data);
-        setg(begin, begin, begin + size);
     }
-};
 
-// Whether the header says that the data is binary.
-bool
-isBinaryPly(const char* data, size_t size)
-{
-    BufferReader reader(data, size);
-    std::istream in(&reader);
-    std::string line;
-    for (int i = 0; i < 100 && std::getline(in, line); ++i) {
-        if (line.rfind("format ", 0) == 0) {
-            return line.rfind("format binary", 0) == 0;
+protected:
+    int_type underflow() override
+    {
+        if (_next == _end) {
+            return traits_type::eof();
         }
+        char* begin = _next;
+        _next += std::min<size_t>(_end - _next, size_t(1) << 30);
+        setg(begin, begin, _next);
+        return traits_type::to_int_type(*begin);
     }
-    return false;
-}
+
+private:
+    char* _next;
+    char* _end;
+};
 
 } // namespace
 
@@ -363,25 +446,29 @@ UsdPlyFileFormat::Read(SdfLayer* layer, const std::string& resolvedPath, bool me
           ArGetResolver().OpenAsset(ArResolvedPath(resolvedPath));
         const std::shared_ptr<const char> buffer = asset ? asset->GetBuffer() : nullptr;
         GUARD(buffer != nullptr, "Failed to open %s", resolvedPath.c_str());
-        BufferReader reader(buffer.get(), asset->GetSize());
-        std::istream inStream(&reader);
+        const char* const bytes = buffer.get();
+        const size_t size = asset->GetSize();
 
         // happly parses attacker-controlled data directly and is not memory-safe on malformed
         // input (unchecked token indexing -> null deref, unbounded blank-line skip at EOF ->
-        // hang). Neither failure is a catchable exception, so sanitize/validate the stream
-        // before handing it over. A truncated ASCII file is rejected with a warning here.
-        // Binary data needs none of it, and is read where it is: splats can be gigabytes.
-        const bool isBinary = isBinaryPly(buffer.get(), asset->GetSize());
+        // hang). Neither failure is a catchable exception, so the data is checked against the
+        // header before handing it over, and ASCII data sanitized. Binary data is read where it
+        // is: splats can be gigabytes.
+        PlyHeader header;
+        const bool isHeader = readPlyHeader(bytes, size, header);
+        const bool isBinary = header.format != PlyHeader::Format::Ascii;
         std::istringstream sanitizedStream;
-        if (!isBinary && !preparePlyStreamForHapply(inStream, sanitizedStream)) {
-            TF_RUNTIME_ERROR("Malformed PLY '%s': a data row is shorter than the header "
-                             "requires, or the data section is truncated",
+        if (!isHeader || !(isBinary
+                             ? hasAllBinaryPlyData(header, bytes, size)
+                             : preparePlyStreamForHapply(header, bytes, size, sanitizedStream))) {
+            TF_RUNTIME_ERROR("Malformed PLY '%s': its header cannot be read, or its data is "
+                             "shorter than the header requires",
                              resolvedPath.c_str());
             return false;
         }
+        BufferReader reader(bytes, size);
+        std::istream inStream(&reader);
         PLYData ply(isBinary ? inStream : sanitizedStream);
-        // happly does not look whether a read came short
-        GUARD(!isBinary || inStream, "Truncated PLY '%s'", resolvedPath.c_str());
 
         GUARD(importPly(options, ply, usd), "Error translating PLY to USD\n");
         GUARD(
