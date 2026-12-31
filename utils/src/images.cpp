@@ -187,6 +187,10 @@ Image::read(const ImageAsset& imageAsset, int forceChannels)
 bool
 Image::write(ImageAsset& imageAsset) const
 {
+    // An image that is described but not decoded, as when a layer is read
+    if (width == 0 && height == 0 && channels == 0) {
+        return false;
+    }
     // Check for invalid image dimensions or channels
     if (width < 1 || height < 1 || channels < 1) {
         TF_WARN("Trying to write invalid Image to ImageAsset %s with dimensions: "
@@ -450,6 +454,10 @@ Image::read(const ImageAsset& imageAsset, int forceChannels)
 bool
 Image::write(ImageAsset& imageAsset) const
 {
+    // An image that is described but not decoded, as when a layer is read
+    if (width == 0 && height == 0 && channels == 0) {
+        return false;
+    }
     if (width < 1 || height < 1 || channels < 1 || channels > 4) {
         TF_WARN("Trying to write invalid Image to ImageAsset %s with dimensions: "
                 "width=%d, height=%d, channels=%d",

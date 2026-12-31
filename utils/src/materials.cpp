@@ -8,6 +8,9 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: a bump map that cannot be read gives a flat normal
+map, not an error.
 */
 #include <cmath>
 #include <fileformatutils/common.h>
@@ -1866,8 +1869,13 @@ InputTranslator::translateNormals(const Input& bumpIn, const Input& normalsIn, I
             if (mExportImages) {
                 const ImageAsset& bumpAsset = mImagesSrc[bumpIn.image];
                 Image bump;
-                GUARD(bump.read(bumpAsset, 1), "Invalid bump image");
-                bumpToNormal(bump, normal, 3);
+                if (bump.read(bumpAsset, 1)) {
+                    bumpToNormal(bump, normal, 3);
+                } else {
+                    // The layer names the normal map already, so one that is flat stands in
+                    normal.allocate(1, 1, 3);
+                    normal.pixels = { 0.5f, 0.5f, 1.0f };
+                }
             }
             normalTexture = mImagesDst.size();
             mImagesDst.push_back(ImageAsset());
