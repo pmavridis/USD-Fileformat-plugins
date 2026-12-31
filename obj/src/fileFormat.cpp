@@ -8,6 +8,8 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: GetExternalAssetDependencies.
 */
 #include "fileFormat.h"
 
@@ -22,6 +24,8 @@ governing permissions and limitations under the License.
 #include <fileformatutils/layerWriteSdfData.h>
 #include <fileformatutils/resolver.h>
 #include <fileformatutils/usdData.h>
+#include <pxr/base/tf/pathUtils.h>
+#include <pxr/usd/ar/packageUtils.h>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -157,6 +161,31 @@ UsdObjFileFormat::Read(SdfLayer* layer, const std::string& resolvedPath, bool me
     }
 
     return true;
+}
+
+std::set<std::string>
+UsdObjFileFormat::GetExternalAssetDependencies(const SdfLayer& layer) const
+{
+    std::set<std::string> files;
+    // Files beside an obj are only read when it is on disk itself
+    const std::string& path = layer.GetResolvedPath().GetPathString();
+    if (path.empty() || ArIsPackageRelativePath(path)) {
+        return files;
+    }
+
+    // Reading the layer left the names, the obj's own among them, relative to its folder
+    const VtDictionary metadata = layer.GetCustomLayerData();
+    const VtValue* value = metadata.GetValueAtPath("filenames");
+    if (!value || !value->IsHolding<VtArray<std::string>>()) {
+        return files;
+    }
+    const std::string folder = TfGetPathName(path);
+    for (const std::string& name : value->UncheckedGet<VtArray<std::string>>()) {
+        if (name != TfGetBaseName(path)) {
+            files.insert(TfNormPath(folder + name));
+        }
+    }
+    return files;
 }
 
 bool

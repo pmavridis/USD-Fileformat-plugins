@@ -8,6 +8,8 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: GetExternalAssetDependencies.
 */
 #pragma once
 
@@ -84,6 +86,11 @@ public:
     virtual bool WriteToString(const SdfLayer& layer,
                                std::string* str,
                                const std::string& comment = std::string()) const override;
+
+    // The material libraries and textures the obj names, so that USD's packaging and dependency
+    // functions take them along. A named file that is missing is among them.
+    virtual std::set<std::string> GetExternalAssetDependencies(
+      const SdfLayer& layer) const override;
 
 protected:
     SDF_FILE_FORMAT_FACTORY_ACCESS;
