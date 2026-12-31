@@ -6,11 +6,13 @@
 |--|--|--|
 |Gaussian splats          |✅|✅|
 
+From USD 26.03 on, splats are written as a `ParticleField3DGaussianSplat`, and before it as UsdGeomPoints.
+
 ## File Format Arguments
 
 **Import:**
 
-* `spzGsplatsClippingBox`: imported Gaussian splats will be clipped with the range specified by this box, where the value is a string in the form of `[-X, -Y, -Z, X, Y, Z]`, by default it is -2 to 2 on each axis.
+* `spzGsplatsClippingBox` (only for USD before 26.03, which gets UsdGeomPoints): imported Gaussian splats will be clipped with the range specified by this box, where the value is a string in the form of `[-X, -Y, -Z, X, Y, Z]`, by default it is -2 to 2 on each axis.
 * `spzGsplatsWithZup`: Whether the imported Gaussian splat is treated as a Z-up object. If so we apply a rotation
     to Y-up during importing. By default it is false.
     The following imports UsdGeomPoints instances as Gaussian splats without rotation (if the SPZ contains all the Gaussian-splat-related attributes).

@@ -8,6 +8,9 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: Gaussian splats are written as
+ParticleField3DGaussianSplat where USD has it.
 */
 #include <fileformatutils/layerWriteSdfData.h>
 
@@ -35,6 +38,7 @@ governing permissions and limitations under the License.
 #include <pxr/usd/usdVol/tokens.h>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 
@@ -66,6 +70,14 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((primarySetting, "PrimarySetting"))
     // Geometry subsets
     ((subsetFamilyMaterialBindFamilyType, "subsetFamily:materialBind:familyType"))
+    // Gaussian splats, spelled out since usdVol has them from USD 26.03 on
+    (ParticleField3DGaussianSplat)
+    (positions)
+    (orientations)
+    (scales)
+    (opacities)
+    ((shDegree, "radiance:sphericalHarmonicsDegree"))
+    ((shCoefficients, "radiance:sphericalHarmonicsCoefficients"))
 );
 // clang-format on
 
@@ -702,9 +714,102 @@ _writePrimvars(SdfAbstractData* sdfData, const SdfPath& primPath, const Mesh& me
     }
 }
 
+// Writes splats as USD's own schema for them, which holds standard deviations where the mesh has
+// widths, and every spherical harmonics coefficient where it has the first one as a color.
+SdfPath
+_writeGaussianSplats(SdfAbstractData* sdfData, const SdfPath& parentPath, const Mesh& mesh)
+{
+    SdfPath primPath = createPrimSpec(
+      sdfData, parentPath, TfToken(mesh.name), _tokens->ParticleField3DGaussianSplat);
+    if (!mesh.displayName.empty()) {
+        setPrimMetadata(sdfData, primPath, SdfFieldKeys->DisplayName, VtValue(mesh.displayName));
+    }
+    auto createAttr = [&](const TfToken& name,
+                          const SdfValueTypeName& type,
+                          const auto& value,
+                          SdfVariability variability = SdfVariabilityVarying) {
+        SdfPath p = createAttributeSpec(sdfData, primPath, name, type, variability);
+        setAttributeDefaultValue(sdfData, p, value, type);
+    };
+
+    const size_t count = mesh.points.size();
+    VtVec3fArray scales(count, GfVec3f(0.0f));
+    if (mesh.pointWidths.size() == count && mesh.pointExtraWidths.size() == 2 &&
+        mesh.pointExtraWidths[0].values.size() == count &&
+        mesh.pointExtraWidths[1].values.size() == count) {
+        const float* widths[3] = { mesh.pointWidths.cdata(),
+                                   mesh.pointExtraWidths[0].values.cdata(),
+                                   mesh.pointExtraWidths[1].values.cdata() };
+        GfVec3f* out = scales.data();
+        for (size_t i = 0; i < count; ++i) {
+            out[i] = 0.5f * GfVec3f(widths[0][i], widths[1][i], widths[2][i]);
+        }
+    }
+
+    // The mesh has a channel's coefficients after another's, each in an array over the splats
+    const size_t perChannel = mesh.pointSHCoeffs.size() / 3;
+    int degree = 0;
+    while (static_cast<size_t>((degree + 1) * (degree + 3)) <= perChannel) {
+        ++degree;
+    }
+    const size_t perSplat = static_cast<size_t>((degree + 1) * (degree + 1));
+    VtVec3fArray coefficients(count * perSplat, GfVec3f(0.0f));
+    GfVec3f* out = coefficients.data();
+    if (!mesh.colors.empty() && mesh.colors[0].values.size() == count) {
+        constexpr float shC0 = 0.28209479177387814f;
+        const GfVec3f* colors = mesh.colors[0].values.cdata();
+        for (size_t i = 0; i < count; ++i) {
+            out[i * perSplat] = (colors[i] - GfVec3f(0.5f)) / shC0;
+        }
+    }
+    for (size_t channel = 0; channel < 3; ++channel) {
+        for (size_t k = 1; k < perSplat; ++k) {
+            const VtFloatArray& in = mesh.pointSHCoeffs[channel * perChannel + k - 1].values;
+            const float* values = in.cdata();
+            for (size_t i = 0; i < std::min(count, in.size()); ++i) {
+                out[i * perSplat + k][channel] = values[i];
+            }
+        }
+    }
+
+    // 99.7% of a splat is within three standard deviations
+    GfRange3f extent;
+    for (size_t i = 0; i < count; ++i) {
+        const GfVec3f reach(3.0f * std::max({ scales.cdata()[i][0],
+                                              scales.cdata()[i][1],
+                                              scales.cdata()[i][2] }));
+        const GfVec3f& point = mesh.points.cdata()[i];
+        if (std::isfinite(point[0] + point[1] + point[2] + reach[0])) {
+            extent.UnionWith(GfRange3f(point - reach, point + reach));
+        }
+    }
+
+    createAttr(_tokens->positions, SdfValueTypeNames->Point3fArray, mesh.points);
+    createAttr(
+      _tokens->orientations, SdfValueTypeNames->QuatfArray, mesh.pointRotations.values);
+    createAttr(_tokens->scales, SdfValueTypeNames->Float3Array, scales);
+    if (!mesh.opacities.empty()) {
+        createAttr(
+          _tokens->opacities, SdfValueTypeNames->FloatArray, mesh.opacities[0].values);
+    }
+    createAttr(_tokens->shDegree, SdfValueTypeNames->Int, degree, SdfVariabilityUniform);
+    createAttr(_tokens->shCoefficients, SdfValueTypeNames->Float3Array, coefficients);
+    if (!extent.IsEmpty()) {
+        createAttr(UsdGeomTokens->extent,
+                   SdfValueTypeNames->Float3Array,
+                   VtVec3fArray{ extent.GetMin(), extent.GetMax() });
+    }
+    return primPath;
+}
+
 SdfPath
 _writePoints(SdfAbstractData* sdfData, const SdfPath& parentPath, const Mesh& mesh)
 {
+#if PXR_VERSION >= 2603
+    if (mesh.asGsplats) {
+        return _writeGaussianSplats(sdfData, parentPath, mesh);
+    }
+#endif
     SdfPath primPath =
       createPrimSpec(sdfData, parentPath, TfToken(mesh.name), UsdGeomTokens->Points);
 

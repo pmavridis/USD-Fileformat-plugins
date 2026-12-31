@@ -52,7 +52,9 @@ We import UsdGeomPoints if the PLY file does not contain any facets, or the `ply
 Whether the imported instance is a Gaussian splat is determined by if it contains all the Gaussian-splat-related attributes, namely,
 the `opacity` attribute specifying float-point opacities, the `f_dc_*` attributes specifying the float-point colors, the `rot` attribute specifying
 splats' orientations, the `scale_*` attributes specifying the splats' object-space sizes, and the `f_rest_*` specifying the splats' spherical harmonics
-coefficients up to 3rd orders (and thus there are `f_rest_0` to `f_rest_44`). We map the `opacity` to `displayOpacity`, `f_dc_*` to `displayColor` and `scale_0`
+coefficients up to 3rd orders (and thus there are `f_rest_0` to `f_rest_44`).
+
+From USD 26.03 on, splats are written as a `ParticleField3DGaussianSplat`. Before it, we map the `opacity` to `displayOpacity`, `f_dc_*` to `displayColor` and `scale_0`
 to `widths` of UsdGeomPoints.
 
 Similarly, we detect whether the exported USD file has `rot`, `fRest*`, `widths1` (corresponding to `scale_1`) and `widths2` (corresponding to `scale_2`)
@@ -65,7 +67,7 @@ and aggregated into a single mesh because Ply lacks support for multiple individ
 ## File Format Arguments
 
 **Import:**
-* `plyGsplatsClippingBox`: imported Gaussian splats will be clipped with the range specified by this box, where the value is a string in the form of `[-X, -Y, -Z, X, Y, Z]`, by default it is -2 to 2 on each axis.
+* `plyGsplatsClippingBox` (only for USD before 26.03, which gets UsdGeomPoints): imported Gaussian splats will be clipped with the range specified by this box, where the value is a string in the form of `[-X, -Y, -Z, X, Y, Z]`, by default it is -2 to 2 on each axis.
 * `plyPoints`: Forces importing UsdGeomMesh instances as points if true.
     The following imports UsdGeomMesh instances as points:
     ```
