@@ -8,6 +8,8 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: Gaussian splats are turned from Y down to Y up.
 */
 #include "plyImport.h"
 #include "debugCodes.h"
@@ -498,10 +500,16 @@ importPly(const ImportPlyOptions& options, PLYData& ply, UsdData& usd)
             }
         }
 
-        if (useZup)
+        if (useZup) {
             usd.upAxis = UsdGeomTokens->z;
-        else
+        } else {
             usd.upAxis = UsdGeomTokens->y;
+            // Splats are trained in the axes of computer vision, Y down and Z forward
+            if (mesh.asGsplats) {
+                node.hasTransform = true;
+                node.transform = GfMatrix4d(GfVec4d(1, -1, -1, 1));
+            }
+        }
     }
 
     if (mesh.asGsplats && options.importGsplatClippingBox.size() >= 6) {

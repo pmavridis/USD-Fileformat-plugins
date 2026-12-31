@@ -83,6 +83,7 @@ and aggregated into a single mesh because Ply lacks support for multiple individ
 * `plyWithUpAxisCorrection`: Whether the imported PLY will have its axis corrected based on its comment (either explicitly has
     "Z-axis up" in the comment or is exported from a specific software that uses Z-axis up).
     If so we apply a rotation to Y-up during importing. By default it is true.
+    Without such a comment, Gaussian splats are taken as Y-down and Z-forward, as they are trained, and turned to Y-up.
     The following imports UsdGeomPoints instances as Gaussian splats without axis correction (if the PLY contains all the Gaussian-splat-related attributes).
     ```
     UsdStageRefPtr stage = UsdStage::Open("gsplat.ply:SDF_FORMAT_ARGS:plyWithUpAxisCorrection=false")
