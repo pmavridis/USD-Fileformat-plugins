@@ -8,10 +8,14 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: a deprecated material network is warned about only
+when the environment asks for it, not when it is the default.
 */
 #include <fileformatutils/featureFlags.h>
 
 #include <pxr/base/tf/diagnosticLite.h>
+#include <pxr/base/tf/getenv.h>
 
 #ifndef USD_FILEFORMATS_DEFAULT_WRITE_USDPREVIEWSURFACE
 #define USD_FILEFORMATS_DEFAULT_WRITE_USDPREVIEWSURFACE true
@@ -72,6 +76,10 @@ void
 warnOnceOnDeprecatedMaterialSettings(bool writeASM, bool writeUsdPreviewSurface)
 {
     using namespace PXR_NS;
+    // Only who asked for a deprecated network is told: the defaults are no choice of the user's
+    writeASM = writeASM && !TfGetenv("USD_FILEFORMATS_WRITE_ASM").empty();
+    writeUsdPreviewSurface =
+      writeUsdPreviewSurface && !TfGetenv("USD_FILEFORMATS_WRITE_USDPREVIEWSURFACE").empty();
     if (writeASM && !gWarnedAsm.exchange(true)) {
         TF_WARN("USD_FILEFORMATS_WRITE_ASM is deprecated and will be removed in a future "
                 "release. Set USD_FILEFORMATS_WRITE_ASM=0 to suppress this warning and "
