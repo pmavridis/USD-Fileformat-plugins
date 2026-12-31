@@ -8,6 +8,9 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: textures of one name in different folders are kept apart,
+and map_bump is read as bump.
 */
 
 /// \file obj.cpp
@@ -1296,7 +1299,18 @@ addImage(Obj& obj,
         const std::string extension = TfGetExtension(filename);
         obj.images.push_back(ImageAsset());
         ImageAsset& image = obj.images.back();
-        image.uri = basename;
+        // Textures of one name in different folders are different images
+        const auto isTaken = [&obj](const std::string& uri) {
+            return std::any_of(obj.images.begin(), obj.images.end(), [&uri](const ImageAsset& i) {
+                return i.uri == uri;
+            });
+        };
+        image.uri.clear();
+        std::string uri = basename;
+        for (int i = 1; isTaken(uri); ++i) {
+            uri = TfStringGetBeforeSuffix(basename) + "_" + std::to_string(i) + "." + extension;
+        }
+        image.uri = uri;
         image.name = TfStringGetBeforeSuffix(basename);
         image.format = getFormat(extension);
         obj.importedFilenames.insert(filename);
@@ -1306,6 +1320,8 @@ addImage(Obj& obj,
             if (!readFileContents(fullFilename, tempBuffer)) {
                 TF_WARN("Failed to load image file \"%s\"", fullFilename.c_str());
             } else {
+                // Without the zero that ends the buffer for the text parsers
+                tempBuffer.pop_back();
                 image.image.assign(reinterpret_cast<const uint8_t*>(tempBuffer.data()),
                                    reinterpret_cast<const uint8_t*>(tempBuffer.data()) +
                                      tempBuffer.size());
@@ -1370,6 +1386,7 @@ readObjMtl(Obj& obj,
     static std::string decal = "decal";
     static std::string disp = "disp";
     static std::string bump = "bump";
+    static std::string mapBump = "map_bump";
     static std::string adobeMapNormal = "adobe_map_normal";
     static std::string adobeMapRoughness = "adobe_map_roughness";
     static std::string adobeMapMetallic = "adobe_map_metallic";
@@ -1576,6 +1593,8 @@ readObjMtl(Obj& obj,
                 readMap(p, end, disp, m->disp);
             } else if (checkWord(p, end, bump)) {
                 readMap(p, end, bump, m->bump);
+            } else if (checkWord(p, end, mapBump)) {
+                readMap(p, end, mapBump, m->bump);
             } else if (checkWord(p, end, adobeMapNormal)) {
                 obj.hasAdobeProperties = true;
                 readMap(p, end, adobeMapNormal, m->norm);

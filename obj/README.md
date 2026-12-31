@@ -59,7 +59,7 @@ Allows importing OBJ files with vertex color (#MRGB tag)
 
 **Referenced asset paths (`mtllib` and `map_*`):**
 
-Material libraries (`mtllib`) and texture maps (`map_Kd`, `map_Ks`, `bump`, `norm`, ...) must be
+Material libraries (`mtllib`) and texture maps (`map_Kd`, `map_Ks`, `bump`/`map_bump`, `norm`, ...) must be
 given as relative paths that resolve to a location *inside* the directory that contains the OBJ
 file. A reference that points outside that directory is rejected: it is skipped, a warning is
 logged, and the import continues (a rejected `mtllib` contributes no materials; a rejected `map_*`
