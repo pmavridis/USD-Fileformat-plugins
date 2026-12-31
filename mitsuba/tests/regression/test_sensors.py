@@ -21,25 +21,25 @@ class PerspectiveTest(r.SceneTestCase):
     def test_fov_along_x_sets_the_focal_length_of_a_36_mm_aperture(self):
         c = camera(self.stage, "FovX")
         self.assertEqual(c.GetProjectionAttr().Get(), UsdGeom.Tokens.perspective)
-        self.assertAlmostEqual(c.GetHorizontalApertureAttr().Get(), 36, places=4)
-        self.assertAlmostEqual(c.GetFocalLengthAttr().Get(), 18 / math.tan(math.radians(22.5)),
-                               places=3)
-        self.assertAlmostEqual(c.GetVerticalApertureAttr().Get(), 36 * 480 / 640, places=4)
+        self.assertAlmostEqual(c.GetHorizontalApertureAttr().Get(), 0.36, places=6)
+        self.assertAlmostEqual(c.GetFocalLengthAttr().Get(), 0.18 / math.tan(math.radians(22.5)),
+                               places=5)
+        self.assertAlmostEqual(c.GetVerticalApertureAttr().Get(), 0.36 * 480 / 640, places=6)
         self.assertVecClose(c.GetClippingRangeAttr().Get(), (0.1, 100), tol=1e-6)
 
     def test_fov_along_y(self):
         c = camera(self.stage, "FovY")
         vertical = c.GetVerticalApertureAttr().Get()
-        self.assertAlmostEqual(vertical, 18, places=4)
+        self.assertAlmostEqual(vertical, 0.18, places=6)
         self.assertAlmostEqual(c.GetFocalLengthAttr().Get(),
-                               vertical / 2 / math.tan(math.radians(15)), places=3)
+                               vertical / 2 / math.tan(math.radians(15)), places=5)
 
     def test_thin_lens_has_focus_distance_and_f_stop(self):
         c = camera(self.stage, "Lens")
         self.assertAlmostEqual(c.GetFocusDistanceAttr().Get(), 4, places=6)
-        # f-stop = focal length / (20 * aperture radius): USD lens values are mm.
+        # f-stop = focal length / (20 * aperture radius): both in tenths of a unit.
         self.assertAlmostEqual(c.GetFStopAttr().Get(), c.GetFocalLengthAttr().Get() / 1.0,
-                               places=4)
+                               places=6)
 
     def test_the_first_sensor_drives_the_render_settings(self):
         settings = UsdRender.Settings(self.prim("/Scene/Render/Settings"))

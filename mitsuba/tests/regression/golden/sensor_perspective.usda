@@ -49,10 +49,10 @@ def Xform "Scene"
         def Camera "FovX"
         {
             float2 clippingRange = (0.1, 100)
-            float focalLength = 43.455845
-            float horizontalAperture = 36
+            float focalLength = 0.43455845
+            float horizontalAperture = 0.36
             token projection = "perspective"
-            float verticalAperture = 27
+            float verticalAperture = 0.27
             matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 0.9805806756909202, -0.19611613513818404, 0), (0, 0.19611613513818404, 0.9805806756909202, 0), (0, 1, 5, 1) )
             uniform token[] xformOpOrder = ["xformOp:transform"]
         }
@@ -60,10 +60,10 @@ def Xform "Scene"
         def Camera "FovY"
         {
             float2 clippingRange = (0.01, 10000)
-            float focalLength = 33.58846
-            float horizontalAperture = 36
+            float focalLength = 0.33588457
+            float horizontalAperture = 0.36
             token projection = "perspective"
-            float verticalAperture = 18
+            float verticalAperture = 0.18
             matrix4d xformOp:transform = ( (-1, 0, 0, 0), (0, 1, 0, 0), (0, 0, -1, 0), (0, 0, 0, 1) )
             uniform token[] xformOpOrder = ["xformOp:transform"]
         }
@@ -71,10 +71,10 @@ def Xform "Scene"
         def Camera "FocalLength"
         {
             float2 clippingRange = (0.01, 10000)
-            float focalLength = 36.4022
-            float horizontalAperture = 36
+            float focalLength = 0.36402202
+            float horizontalAperture = 0.36
             token projection = "perspective"
-            float verticalAperture = 27
+            float verticalAperture = 0.27
             matrix4d xformOp:transform = ( (-1, 0, 0, 0), (0, 1, 0, 0), (0, 0, -1, 0), (0, 0, 0, 1) )
             uniform token[] xformOpOrder = ["xformOp:transform"]
         }
@@ -82,12 +82,12 @@ def Xform "Scene"
         def Camera "Lens"
         {
             float2 clippingRange = (0.01, 10000)
-            float focalLength = 49.454594
+            float focalLength = 0.49454594
             float focusDistance = 4
-            float fStop = 49.454594
-            float horizontalAperture = 36
+            float fStop = 0.49454594
+            float horizontalAperture = 0.36
             token projection = "perspective"
-            float verticalAperture = 27
+            float verticalAperture = 0.27
             matrix4d xformOp:transform = ( (-1, 0, 0, 0), (0, 1, 0, 0), (0, 0, -1, 0), (0, 0, 0, 1) )
             uniform token[] xformOpOrder = ["xformOp:transform"]
         }

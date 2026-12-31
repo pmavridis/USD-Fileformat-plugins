@@ -260,10 +260,10 @@ def Xform "Scene"
         def Camera "Main"
         {
             float2 clippingRange = (0.1, 10000)
-            float focalLength = 37.090946
-            float horizontalAperture = 36
+            float focalLength = 0.37090945
+            float horizontalAperture = 0.36
             token projection = "perspective"
-            float verticalAperture = 27
+            float verticalAperture = 0.27
             matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 0.9922778767136677, -0.12403473458920847, 0), (0, 0.12403473458920847, 0.9922778767136677, 0), (0, 2, 8, 1) )
             uniform token[] xformOpOrder = ["xformOp:transform"]
         }
@@ -271,12 +271,12 @@ def Xform "Scene"
         def Camera "Lens"
         {
             float2 clippingRange = (0.01, 10000)
-            float focalLength = 52.003143
+            float focalLength = 0.52003145
             float focusDistance = 7
-            float fStop = 26.001572
-            float horizontalAperture = 36
+            float fStop = 0.26001573
+            float horizontalAperture = 0.36
             token projection = "perspective"
-            float verticalAperture = 27
+            float verticalAperture = 0.27
             matrix4d xformOp:transform = ( (1, 0, 1.2246467991473532e-16, 0), (0, 1, 0, 0), (-1.2246467991473532e-16, 0, 1, 0), (-0.9999999999999989, 2, -9, 1) )
             uniform token[] xformOpOrder = ["xformOp:transform"]
         }

@@ -370,20 +370,24 @@ class Author {
   void AuthorCameras() {
     if (scene_.sensors.empty()) return;
     const SdfPath scope = Scope("Cameras");
+    // A millimetre in tenths of the stage's unit, which USD gives a lens in.
+    const double mm = 0.01 / (options_.convert ? 1.0 : options_.source_meters_per_unit);
     for (const SensorDesc& s : scene_.sensors) {
       usd_scene_import::CameraDesc desc;
       desc.orthographic = s.orthographic;
-      desc.focal_length = s.lens.focal_length;
-      desc.horizontal_aperture = s.lens.horizontal_aperture;
-      desc.vertical_aperture = s.lens.vertical_aperture;
-      desc.horizontal_offset = s.offset_x * s.lens.horizontal_aperture;
-      desc.vertical_offset = s.offset_y * s.lens.vertical_aperture;
+      // An orthographic lens is in USD's units already: its apertures are the window's size.
+      const double unit = s.orthographic ? 1.0 : mm;
+      desc.focal_length = s.lens.focal_length * unit;
+      desc.horizontal_aperture = s.lens.horizontal_aperture * unit;
+      desc.vertical_aperture = s.lens.vertical_aperture * unit;
+      desc.horizontal_offset = s.offset_x * desc.horizontal_aperture;
+      desc.vertical_offset = s.offset_y * desc.vertical_aperture;
       desc.near_clip = s.near_clip;
       desc.far_clip = s.far_clip;
       desc.focus_distance = s.focus_distance;
-      // USD lens values are in tenths of a scene unit, so the aperture
-      // diameter is 20 * radius of them: f-stop = focal length / diameter.
-      if (s.aperture_radius > 0) desc.f_stop = s.lens.focal_length / (20.0 * s.aperture_radius);
+      // The aperture's diameter is 20 * radius tenths of a unit, and
+      // f-stop = focal length / diameter.
+      if (s.aperture_radius > 0) desc.f_stop = desc.focal_length / (20.0 * s.aperture_radius);
       const SdfPath path = names_.ChildPath(scope, NameFor(s.id, s.type));
       const GfMatrix4d local = ToGf(s.local);
       usd_scene_import::DefineCamera(stage_, path, desc, &local);

@@ -104,11 +104,12 @@ class ShapesFixtureTest(t.StageTestCase):
     def test_perspective_camera(self):
         camera = UsdGeom.Camera(self.prim("/Scene/Cameras/Main"))
         aspect = 320 / 240  # $res was substituted
-        self.assertAlmostEqual(camera.GetHorizontalApertureAttr().Get(), 36.0, places=4)
-        self.assertAlmostEqual(camera.GetVerticalApertureAttr().Get(), 36.0 / aspect, places=4)
+        # a 36 mm sensor, in tenths of a metre
+        self.assertAlmostEqual(camera.GetHorizontalApertureAttr().Get(), 0.36, places=6)
+        self.assertAlmostEqual(camera.GetVerticalApertureAttr().Get(), 0.36 / aspect, places=6)
         # fov 40 degrees on the y axis
-        expected = 36.0 / aspect / 2 / math.tan(math.radians(20))
-        self.assertAlmostEqual(camera.GetFocalLengthAttr().Get(), expected, places=3)
+        expected = 0.36 / aspect / 2 / math.tan(math.radians(20))
+        self.assertAlmostEqual(camera.GetFocalLengthAttr().Get(), expected, places=5)
         near, far = camera.GetClippingRangeAttr().Get()
         self.assertAlmostEqual(near, 0.1, places=5)
         self.assertAlmostEqual(far, 10000, places=2)
@@ -126,7 +127,7 @@ class ShapesFixtureTest(t.StageTestCase):
         focal = camera.GetFocalLengthAttr().Get()
         self.assertAlmostEqual(camera.GetFocusDistanceAttr().Get(), 7.0, places=5)
         # radius 0.1 scene units = diameter 2 in lens units of a tenth of a unit
-        self.assertAlmostEqual(camera.GetFStopAttr().Get(), focal / 2.0, places=3)
+        self.assertAlmostEqual(camera.GetFStopAttr().Get(), focal / 2.0, places=5)
         # translate then a half turn about y: the camera moves to (-1, 2, -9) and looks along -z
         xf = UsdGeom.Xformable(camera.GetPrim()).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
         self.assertVecClose(xf.TransformDir(Gf.Vec3d(0, 0, -1)), (0, 0, -1), tol=1e-5)
@@ -246,8 +247,8 @@ class LegacyFixtureTest(t.StageTestCase):
         self.assertTrue(cam)
         # fovAxis = y on a 2:1 film
         aspect = 2.0
-        expected = 36.0 / aspect / 2 / math.tan(math.radians(15))
-        self.assertAlmostEqual(cam.GetFocalLengthAttr().Get(), expected, places=3)
+        expected = 0.36 / aspect / 2 / math.tan(math.radians(15))
+        self.assertAlmostEqual(cam.GetFocalLengthAttr().Get(), expected, places=5)
         xf = UsdGeom.Xformable(cam.GetPrim()).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
         self.assertVecClose(xf.ExtractTranslation(), (0, 1, 6), tol=1e-5)  # lookAt of an old file
         box = stage.GetPrimAtPath("/Scene/Shapes/cube_0")

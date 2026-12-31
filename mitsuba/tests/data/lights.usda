@@ -121,10 +121,10 @@ def Xform "Scene"
         def Camera "Main"
         {
             float2 clippingRange = (0.01, 10000)
-            float focalLength = 49.454594
-            float horizontalAperture = 36
+            float focalLength = 0.49454594
+            float horizontalAperture = 0.36
             token projection = "perspective"
-            float verticalAperture = 27
+            float verticalAperture = 0.27
             matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 0.9922778767136677, -0.12403473458920847, 0), (0, 0.12403473458920847, 0.9922778767136677, 0), (0, 2, 8, 1) )
             uniform token[] xformOpOrder = ["xformOp:transform"]
         }

@@ -132,13 +132,12 @@ PXR_NS::UsdGeomBasisCurves DefineCurves(const PXR_NS::UsdStagePtr& stage,
                                         const PXR_NS::SdfPath& path, const CurvesData& curves);
 
 // A perspective or orthographic camera as USD authors it: apertures and focal
-// length in millimetres (USD's tenth-of-a-scene-unit convention), distances
-// in scene units. `f_stop` 0 means no depth of field.
+// length in tenths of a scene unit, distances in scene units. `f_stop` 0 means no depth of field.
 struct CameraDesc {
   bool orthographic = false;
-  double focal_length = 50;
-  double horizontal_aperture = 36;
-  double vertical_aperture = 20.25;
+  double focal_length = 0.5;
+  double horizontal_aperture = 0.36;
+  double vertical_aperture = 0.2025;
   double horizontal_offset = 0, vertical_offset = 0;  // of the aperture's center
   double focus_distance = 0;
   double f_stop = 0;

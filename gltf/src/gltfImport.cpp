@@ -9,7 +9,8 @@ the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTA
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
 
-Modified by Pavlos Mavridis, 2026: the metadata's file names include images no material uses.
+Modified by Pavlos Mavridis, 2026: the metadata's file names include images no material uses,
+and a perspective camera's sensor is 36 mm wide.
 */
 #include "gltfImport.h"
 #include "debugCodes.h"
@@ -125,11 +126,11 @@ importCameras(ImportGltfContext& ctx)
             uCamera.SetProjection(GfCamera::Perspective);
             uCamera.SetClippingRange(
               GfRange1f(gCamera.perspective.znear, gCamera.perspective.zfar));
+            // A sensor 36 mm wide, in tenths of a meter
             uCamera.SetPerspectiveFromAspectRatioAndFieldOfView(gCamera.perspective.aspectRatio,
                                                                 gCamera.perspective.yfov * rad2deg,
                                                                 GfCamera::FOVVertical,
-                                                                36 // TODO define better default
-            );
+                                                                0.36f);
             usdCamera.f = uCamera.GetFocalLength();
             usdCamera.nearZ = gCamera.perspective.znear;
             usdCamera.farZ = gCamera.perspective.zfar;

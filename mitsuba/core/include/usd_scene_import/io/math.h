@@ -72,7 +72,7 @@ Mat4 LightFrame(const Mat4& to_world, bool flip_axis, bool* mirrored = nullptr);
 // The image axis a field of view spans.
 enum class FovAxis { kX, kY, kDiagonal, kSmaller, kLarger };
 
-// USD lens: 36 mm wide aperture, height from the aspect, and the focal length
+// A lens in millimetres: 36 mm wide aperture, height from the aspect, and the focal length
 // whose field of view spans `axis`. A fov outside (0, 180) degrees falls back
 // to 90 degrees, an invalid aspect to 16:9.
 struct CameraLens {
