@@ -8,6 +8,9 @@ Unless required by applicable law or agreed to in writing, software distributed 
 the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
 OF ANY KIND, either express or implied. See the License for the specific language
 governing permissions and limitations under the License.
+
+Modified by Pavlos Mavridis, 2026: helpers of its own are static, so that every format links into
+one library.
 */
 #include "spzExport.h"
 #include "debugCodes.h"
@@ -122,7 +125,7 @@ traverseNodesAndAggregateMeshes(const UsdData& usd,
     }
 }
 
-float
+static float
 encodeGsplatOpacity(float opacity)
 {
     // Make sure the inversed sigmoid function doesn't cause
@@ -132,7 +135,7 @@ encodeGsplatOpacity(float opacity)
     return -log(1.0f / clampedOpacity - 1.0f);
 }
 
-float
+static float
 encodeGsplatWidth(float width)
 {
     // Make sure the log function doesn't cause
