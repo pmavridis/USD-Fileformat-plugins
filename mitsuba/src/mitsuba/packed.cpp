@@ -19,7 +19,7 @@ using usd_scene_import::MeshAttribute;
 using usd_scene_import::MeshData;
 
 constexpr uint32_t kMaxBlockSize = 1u << 24;
-constexpr size_t kMaxArrayBytes = size_t(1) << 34;
+constexpr uint64_t kMaxArrayBytes = sizeof(size_t) > 4 ? uint64_t(1) << 34 : SIZE_MAX;
 
 // Flags of a mesh entry.
 constexpr uint32_t kNormals = 0x1, kTangents = 0x2, kTexcoords = 0x4, kFaceNormals = 0x10;
