@@ -1,10 +1,11 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Pavlos Mavridis, 2026: visibility, rect lights and shifted lenses are authored.
+// Modified by Pavlos Mavridis, 2026: visibility, rect lights, shifted lenses, exposure and the clamp are authored.
 
 #include "mitsuba/author.h"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <string>
 #include <vector>
@@ -385,6 +386,7 @@ class Author {
       desc.near_clip = s.near_clip;
       desc.far_clip = s.far_clip;
       desc.focus_distance = s.focus_distance;
+      desc.exposure = s.exposure;
       // The aperture's diameter is 20 * radius tenths of a unit, and
       // f-stop = focal length / diameter.
       if (s.aperture_radius > 0) desc.f_stop = desc.focal_length / (20.0 * s.aperture_radius);
@@ -466,6 +468,7 @@ class Author {
           usd_scene_import::ConeShaping cone;
           if (l.kind == LightDesc::Kind::kSpot) {
             cone.angle = l.cutoff_angle;
+            cone.focus = l.focus;
             cone.softness = usd_scene_import::ConeSoftness(l.beam_width, l.cutoff_angle);
           }
           usd_scene_import::DefineSphereLight(stage_, path, in,
@@ -492,6 +495,14 @@ class Author {
                                s.width, s.height, camera_paths_[i]});
     }
     UsdRenderSettings settings = usd_scene_import::DefineRenderSettings(stage_, Scope("Render"), desc);
+    // Matterhorn clamps exposed radiance, and the settings are every camera's. At one limit its
+    // clamp takes more light than Mitsuba's, and a tight one darkens the image.
+    constexpr double kLeastClamp = 10;
+    if (scene_.clamp_indirect > 0 && settings)
+      settings.GetPrim()
+          .CreateAttribute(TfToken("mh:clampIndirect"), SdfValueTypeNames->Float)
+          .Set(static_cast<float>(std::max(scene_.clamp_indirect, kLeastClamp) *
+                                  std::exp2(first.exposure)));
     // hide_emitters: PrismRT's setting of Hydra's domeLightCameraVisibility.
     if (scene_.hide_emitters && settings)
       settings.GetPrim()

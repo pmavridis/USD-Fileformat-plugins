@@ -1,15 +1,17 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Pavlos Mavridis, 2026: .packed meshes, visibility, and rect and billboard lights.
+// Modified by Pavlos Mavridis, 2026: .packed meshes and curves, displace shapes, visibility, exposure, and rect and billboard lights.
 
 #include "mitsuba/interpret.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <set>
 
 #include <pxr/base/work/loops.h>
@@ -156,6 +158,15 @@ struct Interpreter {
     return 0;
   }
 
+  // clamp_indirect of an integrator, else of the first integrator it nests that has one. 0: none.
+  double ClampIndirect(const Element& el) {
+    if (FindProp(el, "clamp_indirect")) return std::max(Number(el, "clamp_indirect", 0), 0.0);
+    for (const Element& c : el.children)
+      if (c.tag == "integrator")
+        if (const double limit = ClampIndirect(c); limit > 0) return limit;
+    return 0;
+  }
+
   bool Bool(const Element& el, const char* name, bool fallback) {
     const Value* v = FindProp(el, name);
     if (!v) return fallback;
@@ -256,8 +267,9 @@ struct Interpreter {
 
   // ---- packed meshes
 
-  // Finds the entry of a `packed` shape, by name or by index.
-  bool FindPackedMesh(const Element& el, ShapeDesc* shape) {
+  // The entry of a container that a shape names, by name or by index. Null, with a warning, where
+  // there is none.
+  const PackedFile* FindPacked(const Element& el, size_t* index) {
     const std::string filename = String(el, "filename");
     std::string error;
     const PackedFile* file =
@@ -265,21 +277,29 @@ struct Interpreter {
     if (!file) {
       Warn(el, filename.empty() ? "a packed shape has no filename and is dropped"
                                 : "a .packed file cannot be read and the shape is dropped: " + error);
-      return false;
+      return nullptr;
     }
     const std::string name = String(el, "name");
-    size_t index = file->Count();
+    *index = file->Count();
     if (!name.empty()) {
-      index = file->Find(name);
+      *index = file->Find(name);
     } else {
       const double number = Number(el, "index", 0);
       if (number >= 0 && number < static_cast<double>(file->Count()))
-        index = static_cast<size_t>(number);
+        *index = static_cast<size_t>(number);
     }
-    if (index >= file->Count()) {
+    if (*index >= file->Count()) {
       Warn(el, "a packed shape names an entry its container does not have and is dropped");
-      return false;
+      return nullptr;
     }
+    return file;
+  }
+
+  // Finds the mesh of a `packed` shape.
+  bool FindPackedMesh(const Element& el, ShapeDesc* shape) {
+    size_t index = 0;
+    const PackedFile* file = FindPacked(el, &index);
+    if (!file) return false;
     if (shape->id.empty()) shape->id = file->Name(index);
     PackedMesh mesh;
     mesh.el = &el;
@@ -344,18 +364,23 @@ struct Interpreter {
       Warn(el, "a curve shape has no filename and is dropped");
       return false;
     }
-    if (IsPackedName(filename)) {
-      Warn(el, "a curve shape read from a .packed container is not supported and is dropped");
-      return false;
-    }
-    std::string bytes, error;
-    if (!ReadRelative(el, filename, &bytes, &error)) {
-      Warn(el, "a curve file cannot be read and the shape is dropped: " + error);
-      return false;
-    }
     usd_scene_import::CurvesData& c = shape->curves;
     c.basis = shape->type == "bsplinecurve" ? usd_scene_import::CurvesData::Basis::kBspline
                                             : usd_scene_import::CurvesData::Basis::kLinear;
+    std::string bytes, error;
+    if (IsPackedName(filename)) {
+      size_t index = 0;
+      const PackedFile* file = FindPacked(el, &index);
+      if (!file) return false;
+      if (!ReadPackedCurves(file->Entry(index), &c, &error)) {
+        Warn(el, error + "; the shape is dropped");
+        return false;
+      }
+      if (shape->id.empty()) shape->id = file->Name(index);
+    } else if (!ReadRelative(el, filename, &bytes, &error)) {
+      Warn(el, "a curve file cannot be read and the shape is dropped: " + error);
+      return false;
+    }
     int open = 0;  // points of the curve being read
     auto close = [&]() {
       if (open > 0) c.vertex_counts.push_back(open);
@@ -509,6 +534,66 @@ struct Interpreter {
     return v;
   }
 
+  // The mesh of a `displace` shape with everything else the shape says, kept for `packed_meshes`
+  // to point to. Null where it has no mesh.
+  std::deque<Element> displaced;
+  const Element* DisplacedMesh(const Element& el) {
+    for (const Element& c : el.children) {
+      if (c.tag != "shape") continue;
+      Element& mesh = displaced.emplace_back(c);
+      if (!el.id.empty()) mesh.id = el.id;
+      for (const auto& [name, value] : el.props) {
+        if (name == "to_world") continue;
+        mesh.props[name] = value;
+      }
+      Value to_world;
+      to_world.kind = Value::Kind::kTransform;
+      to_world.matrix = Mat4Multiply(ToWorld(el), ToWorld(c));
+      mesh.props["to_world"] = to_world;
+      for (const Element& other : el.children)
+        if (other.tag != "shape" && other.tag != "texture") mesh.children.push_back(other);
+      mesh.refs.insert(mesh.refs.end(), el.refs.begin(), el.refs.end());
+      return &mesh;
+    }
+    return nullptr;
+  }
+
+  // The texture `name` of a shape, nested or referred to. Null where it has none.
+  const Element* TextureOf(const Element& el, const char* name) const {
+    for (const Element& c : el.children)
+      if (c.tag == "texture" && c.name == name) return &c;
+    const Value* v = FindProp(el, name);
+    const auto it = v && v->kind == Value::Kind::kRef ? by_id.find(v->text) : by_id.end();
+    return it != by_id.end() && it->second->tag == "texture" ? it->second : nullptr;
+  }
+
+  // The profile of a `billboard_light` by the angle to its axis, averaged around it. Empty where
+  // it has none that can be read.
+  std::vector<float> Profile(const Element& el) {
+    const Element* texture = TextureOf(el, "profile");
+    if (!texture) return {};
+    std::string error = "it is not in a .packed container";
+    std::vector<float> texels, out;
+    PackedTexture size;
+    if (IsPackedName(String(*texture, "filename"))) {
+      size_t index = 0;
+      const PackedFile* file = FindPacked(*texture, &index);
+      if (!file) return {};
+      if (!DecodePackedTexture(file->Entry(index), &size, &texels, &error)) texels.clear();
+    }
+    if (texels.empty()) {
+      Warn(el, "the profile of a billboard_light is ignored: " + error);
+      return {};
+    }
+    for (size_t row = 0; row < size.height; ++row) {
+      const auto begin = texels.begin() + static_cast<std::ptrdiff_t>(row * size.width);
+      out.push_back(std::accumulate(begin, begin + size.width, 0.0f) /
+                    static_cast<float>(size.width));
+    }
+    Note(el, "the profile of a billboard_light is imported as a cone's focus, an approximation");
+    return out;
+  }
+
   // A rectangle that emits and has a null bsdf is only a light, which its `bsdf` does not hide.
   bool IsLightOnly(const ShapeDesc& s) const {
     return s.type == "rectangle" && s.emissive && !s.emission_texture &&
@@ -543,6 +628,21 @@ struct Interpreter {
   }
 
   bool BuildShape(const Element& el, bool in_group, ShapeDesc* s) {
+    if (el.type == "displace") {
+      const Element* mesh = DisplacedMesh(el);
+      if (!mesh) {
+        Warn(el, "a displace shape without a mesh is dropped");
+        return false;
+      }
+      if (!BuildShape(*mesh, in_group, s)) return false;
+      if (const Element* height = TextureOf(el, "height")) {
+        s->material = materials->Displaced(s->material, *height, Number(el, "scale", 1),
+                                           Number(el, "midlevel", 0));
+        Note(el, "the displacement of a shape is authored on its material, and a renderer that "
+                 "displaces only subdivision surfaces shows the mesh as it is");
+      }
+      return true;
+    }
     s->id = el.id;
     s->type = el.type;
     s->line = el.line;
@@ -644,7 +744,7 @@ struct Interpreter {
   void BuildShapes(const Element& el, bool in_group, std::vector<ShapeDesc>* out, int depth = 0) {
     if (el.type == "billboard_light") {
       if (in_group) Warn(el, "a billboard_light in a shapegroup is not supported and is dropped");
-      else InterpretBillboard(el, Warner(), Visibility(el), &scene->lights);
+      else InterpretBillboard(el, Warner(), Visibility(el), Profile(el), &scene->lights);
       return;
     }
     if (el.type != "merge") {
@@ -738,6 +838,8 @@ struct Interpreter {
     s->line = el.line;
     for (const Element& c : el.children) {
       if (c.tag != "film") continue;
+      for (const Element& p : c.children)
+        if (p.tag == "postprocess") s->exposure = Number(p, "exposure", 0);
       const double w = Number(c, "width", 768), h = Number(c, "height", 576);
       if (w >= 1 && h >= 1 && w <= 65536 && h <= 65536) {
         s->width = static_cast<int>(w);
@@ -925,6 +1027,10 @@ struct Interpreter {
                     " is authored as the renderer hint prism:paths:maxDepth on the render "
                     "settings; other renderers ignore it");
         }
+        scene->clamp_indirect = ClampIndirect(el);
+        if (scene->clamp_indirect > 0)
+          Note(el, "clamp_indirect is authored as Matterhorn's mh:clampIndirect on the render "
+                   "settings; other renderers ignore it");
         if (HidesEmitters(el)) {
           scene->hide_emitters = true;
           Warn(el, "hide_emitters hides the domes from the camera "

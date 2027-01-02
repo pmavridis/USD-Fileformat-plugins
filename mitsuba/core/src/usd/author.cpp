@@ -1,6 +1,6 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Pavlos Mavridis, 2026: values per vertex, copied whole, and shifted lenses.
+// Modified by Pavlos Mavridis, 2026: values per vertex, copied whole, shifted lenses and exposure.
 
 #include "usd_scene_import/usd/author.h"
 
@@ -284,6 +284,7 @@ UsdGeomCamera DefineCamera(const UsdStagePtr& stage, const SdfPath& path, const 
   if (desc.focus_distance > 0)
     camera.CreateFocusDistanceAttr().Set(static_cast<float>(desc.focus_distance));
   if (desc.f_stop > 0) camera.CreateFStopAttr().Set(static_cast<float>(desc.f_stop));
+  if (desc.exposure != 0) camera.CreateExposureAttr().Set(static_cast<float>(desc.exposure));
   SetLocalMatrix(camera, local);
   return camera;
 }

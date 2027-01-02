@@ -1,5 +1,6 @@
 # Copyright 2025-2026 João Vítor Silva
 # SPDX-License-Identifier: Apache-2.0
+# Modified by Pavlos Mavridis, 2026: the clamp and exposure.
 
 """Regression scenes: what the converter reads of the integrator."""
 
@@ -61,6 +62,17 @@ class DefaultMaxDepthTest(r.SceneTestCase):
 
     def test_no_max_depth_authors_no_hint(self):
         self.assertFalse(max_depth_attribute(self).IsValid())
+
+
+class ClampTest(r.SceneTestCase):
+    scene_name = "integrator_clamp"
+
+    def test_the_clamp_is_in_the_cameras_exposed_units(self):
+        settings = self.prim("/Scene/Render/Settings")
+        self.assertEqual(settings.GetAttribute("mh:clampIndirect").Get(), 80)
+
+    def test_the_camera_has_the_films_exposure(self):
+        self.assertEqual(self.prim("/Scene/Cameras/perspective_0").GetAttribute("exposure").Get(), 2)
 
 
 class NoIntegratorTest(r.SceneTestCase):

@@ -1,6 +1,6 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Pavlos Mavridis, 2026: MergeMix, a mix as one surface.
+// Modified by Pavlos Mavridis, 2026: MergeMix, a mix as one surface; channel, combine and luminance nodes, images as tables.
 //
 // A typed description of a MaterialX `open_pbr_surface`: inputs that are
 // constants or small texture graphs, and a mix of two surfaces by a weight.
@@ -104,6 +104,9 @@ struct TextureNode {
     kBump,       // a height field (a float); `scale` is its height scale
     kPrimvar,    // the value of the primvar `primvar` of the bound geometry
     kBitangent,  // the world-space bitangent of the bound geometry (a vector3)
+    kChannel,    // one channel of a colour, a float
+    kLuminance,  // the Rec. 709 luminance of a colour, a float
+    kCombine,    // a colour of three floats
   };
   enum class Op { kAdd, kSubtract, kMultiply, kDivide, kPower, kMin, kMax };
 
@@ -122,10 +125,16 @@ struct TextureNode {
   // frame has the opposite bitangent (its v runs the other way) sets this.
   bool flip_bitangent = false;
   std::string primvar;                             // kPrimvar
+  int channel = 0;                                 // kChannel: 0, 1 or 2
+  // The values are known to lie in [0, 1]. An image says so in `image`.
+  bool unit_range = false;
   // kBinary: a, b (b is of a's type, or a float when a is a colour or vector);
   // kMix: a, b, amount (float): a * (1 - amount) + b * amount;
   // kChecker: a, b: a where floor(u) + floor(v) is even, otherwise b;
-  // kNormalMap: the image; kBump: the height.
+  // kNormalMap: the image; kBump: the height; kChannel, kLuminance: the colour;
+  // kCombine: the channels;
+  // kImage: none, or a float. The image is then a table that the float looks up
+  // along its first row, 0 to 1 from edge to edge, without mips.
   std::vector<TexturePtr> inputs;
 };
 
@@ -139,6 +148,13 @@ TexturePtr CheckerTexture(TexturePtr a, TexturePtr b, const Affine2& uv,
 // `image` is an ImageTexture read as ImageChannels::kVector3.
 TexturePtr NormalMapTexture(TexturePtr image, double scale, bool flip_bitangent = false);
 TexturePtr BumpTexture(TexturePtr height, double scale);
+TexturePtr ChannelTexture(TexturePtr color, int channel);
+TexturePtr LuminanceTexture(TexturePtr color);
+TexturePtr CombineTexture(TexturePtr r, TexturePtr g, TexturePtr b);
+// `image` as a table that `at`, a float, looks up. Its `uv` and `projection` are not used.
+TexturePtr TableTexture(const ImageSource& image, ImageChannels channels, TexturePtr at);
+// Whether two graphs compute the same value from the same images.
+bool SameTexture(const TexturePtr& a, const TexturePtr& b);
 // Reads the primvar `name` of the geometry the material is bound to (MaterialX
 // geompropvalue) as a float, colour or vector; geometry without that primvar gives
 // 0. Use it for vertex colours and other per-vertex data.
@@ -198,7 +214,7 @@ struct SurfaceMix {
 // `mix` as one surface whose inputs blend, for renderers that cannot mix
 // surfaces. A layer that one side lacks keeps the other side's settings and
 // fades by its weight. False where one open_pbr_surface cannot stand for both:
-// a nested mix, two normals, or a solid that transmits beside a thin wall.
+// a nested mix, two different normals, or a solid that transmits beside a thin wall.
 bool MergeMix(const SurfaceMix& mix, SurfaceSpec* out);
 
 // The files the textures of `spec` read, in order of first use.

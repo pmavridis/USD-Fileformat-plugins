@@ -1,7 +1,7 @@
 // Copyright 2026 Pavlos Mavridis
 // SPDX-License-Identifier: Apache-2.0
 //
-// Mitsuba 3's `.packed` containers: many meshes or many block-compressed
+// Mitsuba 3's `.packed` containers: many meshes, curves or block-compressed
 // textures in one file, each array of an entry in LZ4 blocks.
 
 #ifndef USD_MITSUBA_PACKED_H
@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "mitsuba/tree.h"
+#include "usd_scene_import/io/curves.h"
 #include "usd_scene_import/io/mesh.h"
 
 namespace usd_mitsuba {
@@ -64,6 +65,11 @@ bool IsPackedName(const std::string& name);
 bool ReadPackedMesh(std::string_view entry, usd_scene_import::MeshData* mesh, bool* face_normals,
                     std::string* error);
 
+// Reads a curves entry: its control points, diameters and the points of each curve. False, with an
+// error, for a malformed one. The basis is the shape's, and is not set.
+bool ReadPackedCurves(std::string_view entry, usd_scene_import::CurvesData* curves,
+                      std::string* error);
+
 struct PackedTexture {
   int format = 0;  // 4, 5 or 7: BC4, BC5 or BC7
   bool srgb = false;
@@ -74,6 +80,10 @@ struct PackedTexture {
 
 // Reads the header of a texture entry.
 bool ReadPackedTexture(std::string_view entry, PackedTexture* texture);
+
+// The red channel of the first level of a texture entry, in [0, 1] as stored, row by row.
+bool DecodePackedTexture(std::string_view entry, PackedTexture* texture, std::vector<float>* red,
+                         std::string* error);
 
 // A texture entry as a KTX2 file with the same blocks. They cannot be flipped,
 // so the file holds the image upside down: it declares its first row, which is

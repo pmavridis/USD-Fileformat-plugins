@@ -1,6 +1,6 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Pavlos Mavridis, 2026: billboard lights, the sun's angle, and light visibility.
+// Modified by Pavlos Mavridis, 2026: billboard lights with profiles, the sun's angle, and light visibility.
 
 #include "mitsuba/emitters.h"
 #include "mitsuba/exr_space.h"
@@ -461,7 +461,64 @@ void InterpretEmitter(const Element& el, const SceneTree& tree, const WarnFn& wa
   }
 }
 
+namespace {
+
+// The focus whose cone emits the power of `profile` with its peak as the intensity on the axis.
+void FitProfile(const std::vector<float>& profile, LightDesc* l) {
+  const double peak = *std::max_element(profile.begin(), profile.end());
+  if (!(peak > 0)) {
+    l->radiance = {0, 0, 0};
+    return;
+  }
+  constexpr double kPi = 3.14159265358979323846;
+  constexpr int kSteps = 720;
+  const double edge = std::cos(l->cutoff_angle * kPi / 180);
+  const double width = std::cos(l->beam_width * kPi / 180) - edge;
+  const bool cone = l->cutoff_angle < 180;
+  std::vector<double> cosines, weights;
+  double power = 0;
+  for (int i = 0; i < kSteps; ++i) {
+    const double angle = (i + 0.5) / kSteps, c = std::cos(angle * kPi);
+    double falloff = 1;
+    if (cone) {
+      const double t = width > 0 ? std::clamp((c - edge) / width, 0.0, 1.0) : (c > edge ? 1 : 0);
+      falloff = t * t * (3 - 2 * t);
+    }
+    cosines.push_back(c);
+    weights.push_back(falloff * std::sin(angle * kPi));
+    const double at = std::clamp(angle * static_cast<double>(profile.size()) - 0.5, 0.0,
+                                 static_cast<double>(profile.size() - 1));
+    const size_t low = static_cast<size_t>(at), high = std::min(low + 1, profile.size() - 1);
+    const double blend = at - static_cast<double>(low);
+    power += weights.back() * (profile[low] * (1 - blend) + profile[high] * blend);
+  }
+  const auto focused = [&](double focus) {
+    double sum = 0;
+    for (size_t i = 0; i < cosines.size(); ++i)
+      if (cosines[i] > 0) sum += weights[i] * std::pow(cosines[i], focus);
+    return peak * sum;
+  };
+  for (double& v : l->radiance) v *= peak;
+  constexpr double kLeast = 1e-3, kMost = 1e4;
+  // A profile that emits more than half a sphere at its peak has no focus.
+  if (focused(kLeast) <= power) return;
+  double low = kLeast, high = kMost;
+  for (int i = 0; i < 60; ++i) {
+    const double middle = std::sqrt(low * high);
+    (focused(middle) > power ? low : high) = middle;
+  }
+  l->focus = low;
+  // The focus leaves nothing behind the light.
+  if (l->cutoff_angle > 90 && l->kind == LightDesc::Kind::kPoint) {
+    l->kind = LightDesc::Kind::kSpot;
+    l->cutoff_angle = l->beam_width = 90;
+  }
+}
+
+}  // namespace
+
 void InterpretBillboard(const Element& el, const WarnFn& warn, const RayVisibility& visibility,
+                        const std::vector<float>& profile,
                         std::vector<LightDesc>* lights) {
   LightDesc l;
   l.id = el.id;
@@ -480,9 +537,7 @@ void InterpretBillboard(const Element& el, const WarnFn& warn, const RayVisibili
   l.beam_width = NumberOr(el, "beam_width", 0.75 * l.cutoff_angle, warn);
   l.kind = l.cutoff_angle > 0 && l.cutoff_angle < 180 ? LightDesc::Kind::kSpot
                                                       : LightDesc::Kind::kPoint;
-  for (const Element& c : el.children)
-    if (c.tag == "texture")
-      warn(el, "the profile of a billboard_light is not supported and is ignored");
+  if (!profile.empty()) FitProfile(profile, &l);
   l.visibility = visibility;
   l.visibility.shadow = false;  // light passes through it
   lights->push_back(std::move(l));

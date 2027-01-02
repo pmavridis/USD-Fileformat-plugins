@@ -1,6 +1,6 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Pavlos Mavridis, 2026: .packed and math textures.
+// Modified by Pavlos Mavridis, 2026: .packed, math and lut textures, displacement.
 //
 // Mitsuba bsdfs and textures to OpenPBR surfaces.
 //
@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "mitsuba/emitters.h"
+#include "mitsuba/lut.h"
 #include "mitsuba/packed.h"
 #include "mitsuba/scene.h"
 #include "mitsuba/shapes.h"
@@ -177,6 +178,10 @@ class MaterialReader {
   // shapes that need the same. An invalid `frame` returns `index`.
   int ForUvFrame(int index, const UvFrame& frame);
 
+  // A copy of material `index` that displaces its shape along the normal by the texture `height`
+  // less `midlevel`, times `scale`, in the shape's own space.
+  int Displaced(int index, const Element& height, double scale, double midlevel);
+
   // The materials found so far (moved out by the interpreter at the end).
   std::vector<MaterialDesc> TakeMaterials() { return std::move(materials_); }
 
@@ -208,6 +213,9 @@ class MaterialReader {
   const ParseOptions* options_;
   PackedFiles* packed_;
   std::map<const Element*, Resolved> cache_;
+  // The tables of lut textures by path, with the reason one cannot be used, and their formulas.
+  std::map<std::string, std::pair<LutTable, std::string>> luts_;
+  std::map<const LutTable*, LutFit> lut_fits_;
   std::set<const Element*> in_progress_;
   std::vector<MaterialDesc> materials_;
   std::map<std::pair<const Element*, const Element*>, int> index_by_element_;
@@ -262,7 +270,9 @@ class MaterialReader {
   bool MathInputs(const Element& el, size_t count, bool as_color, int depth,
                   std::vector<usd_scene_import::TexturePtr>* out);
   usd_scene_import::TexturePtr BuildMath(const Element& el, bool as_color, int depth);
-  usd_scene_import::TexturePtr BuildLut(const Element& el, bool as_color);
+  usd_scene_import::TexturePtr BuildLut(const Element& el, bool as_color, int depth);
+  // The table of a file beside the scene. Null, with the reason, when it cannot be read.
+  const LutTable* ReadLut(const Element& el, const std::string& name, std::string* error);
   // The normal of a normalmap bsdf. Null when there is none; `*problem` where that is a loss.
   usd_scene_import::TexturePtr BuildNormalMap(const Element& bsdf, bool* problem);
 };

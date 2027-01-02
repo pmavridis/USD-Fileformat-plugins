@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "mitsuba/packed.h"
+#include "mitsuba/blocks.h"
 
 #include <algorithm>
 #include <cmath>
@@ -267,6 +268,37 @@ bool ReadPackedMesh(std::string_view entry, MeshData* mesh, bool* face_normals,
   return true;
 }
 
+bool ReadPackedCurves(std::string_view entry, usd_scene_import::CurvesData* curves,
+                      std::string* error) {
+  Cursor in(entry);
+  char tag[4];
+  uint32_t version = 0, count = 0, points = 0;
+  if (!in.Read(&tag) || std::memcmp(tag, "CURV", 4) != 0)
+    return Fail(error, "the container's entry holds no curves");
+  if (!in.Read(&version) || version != 1)
+    return Fail(error, "the version of the packed curves is not supported");
+  const char* const malformed = "the packed curves are truncated or malformed";
+  if (!in.Read(&count) || !in.Read(&points) || count == 0 || count >= 0x7fffffffu || points == 0 ||
+      points > 0x7fffffffu)
+    return Fail(error, malformed);
+  // The first point of each curve, then the number of points; a point is x, y, z and its radius.
+  std::vector<uint32_t> first;
+  std::vector<std::array<float, 4>> records;
+  if (!in.ReadArray(&first, size_t(count) + 1) || !in.ReadArray(&records, points) ||
+      first.front() != 0 || first.back() != points)
+    return Fail(error, malformed);
+  for (size_t i = 0; i < count; ++i) {
+    if (first[i + 1] < first[i] || first[i + 1] > points) return Fail(error, malformed);
+    curves->vertex_counts.push_back(static_cast<int>(first[i + 1] - first[i]));
+  }
+  for (const auto& r : records) {
+    if (!(r[3] >= 0)) return Fail(error, "a radius of the packed curves is not a positive number");
+    curves->points.push_back({r[0], r[1], r[2]});
+    curves->widths.push_back(2 * r[3]);
+  }
+  return true;
+}
+
 namespace {
 
 bool ReadTextureHeader(Cursor* in, PackedTexture* t) {
@@ -290,6 +322,29 @@ bool ReadTextureHeader(Cursor* in, PackedTexture* t) {
 bool ReadPackedTexture(std::string_view entry, PackedTexture* texture) {
   Cursor in(entry);
   return ReadTextureHeader(&in, texture);
+}
+
+bool DecodePackedTexture(std::string_view entry, PackedTexture* texture, std::vector<float>* red,
+                         std::string* error) {
+  Cursor in(entry);
+  if (!ReadTextureHeader(&in, texture))
+    return Fail(error, "the container's entry is not a texture of a supported format");
+  const size_t width = texture->width, height = texture->height;
+  const size_t columns = (width + 3) / 4, rows = (height + 3) / 4;
+  const size_t block = texture->format == 4 ? 8 : 16;
+  std::vector<uint8_t> blocks;
+  if (!in.ReadArray(&blocks, columns * rows * block))
+    return Fail(error, "the packed texture is truncated or malformed");
+  red->assign(width * height, 0.0f);
+  for (size_t i = 0; i < columns * rows; ++i) {
+    const uint8_t* data = blocks.data() + i * block;
+    const BlockTexels texels = texture->format == 7 ? DecodeBc7(data) : DecodeBc4(data);
+    for (size_t t = 0; t < 16; ++t) {
+      const size_t x = i % columns * 4 + t % 4, y = i / columns * 4 + t / 4;
+      if (x < width && y < height) (*red)[y * width + x] = static_cast<float>(texels[t][0]) / 255.0f;
+    }
+  }
+  return true;
 }
 
 bool PackedTextureToKtx2(std::string_view entry, std::string* ktx2, std::string* error) {

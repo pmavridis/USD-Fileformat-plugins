@@ -1,6 +1,6 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Pavlos Mavridis, 2026: MergeMix, a mix as one surface.
+// Modified by Pavlos Mavridis, 2026: MergeMix, a mix as one surface; channel, combine and luminance nodes, images as tables.
 
 #include "usd_scene_import/io/surface_spec.h"
 
@@ -112,6 +112,75 @@ TexturePtr BumpTexture(TexturePtr height, double scale) {
   node->scale = scale;
   node->inputs = {std::move(height)};
   return node;
+}
+
+TexturePtr ChannelTexture(TexturePtr color, int channel) {
+  auto node = std::make_shared<TextureNode>();
+  node->kind = TextureNode::Kind::kChannel;
+  node->channel = channel;
+  node->inputs = {std::move(color)};
+  return node;
+}
+
+TexturePtr LuminanceTexture(TexturePtr color) {
+  auto node = std::make_shared<TextureNode>();
+  node->kind = TextureNode::Kind::kLuminance;
+  node->inputs = {std::move(color)};
+  return node;
+}
+
+TexturePtr CombineTexture(TexturePtr r, TexturePtr g, TexturePtr b) {
+  auto node = std::make_shared<TextureNode>();
+  node->kind = TextureNode::Kind::kCombine;
+  node->type = ValueType::kColor;
+  node->inputs = {std::move(r), std::move(g), std::move(b)};
+  return node;
+}
+
+TexturePtr TableTexture(const ImageSource& image, ImageChannels channels, TexturePtr at) {
+  auto node = std::make_shared<TextureNode>(*ImageTexture(image, channels));
+  node->inputs = {std::move(at)};
+  return node;
+}
+
+namespace {
+
+bool SameProjection(const TexcoordProjection& a, const TexcoordProjection& b) {
+  return a.kind == b.kind && a.from_world == b.from_world && a.s_axis == b.s_axis &&
+         a.t_axis == b.t_axis && a.s_offset == b.s_offset && a.t_offset == b.t_offset;
+}
+
+bool SameAffine(const Affine2& a, const Affine2& b) {
+  return a.a == b.a && a.b == b.b && a.c == b.c && a.d == b.d && a.e == b.e && a.f == b.f;
+}
+
+bool SameImage(const ImageSource& a, const ImageSource& b) {
+  return a.file == b.file && a.color_space == b.color_space && a.wrap_u == b.wrap_u &&
+         a.wrap_v == b.wrap_v && a.closest == b.closest && SameAffine(a.uv, b.uv) &&
+         SameProjection(a.projection, b.projection);
+}
+
+// `same` holds the pairs found equal, because a graph reaches one by many paths.
+bool SameTexture(const TexturePtr& a, const TexturePtr& b,
+                 std::set<std::pair<const TextureNode*, const TextureNode*>>* same) {
+  if (a == b || same->count({a.get(), b.get()})) return true;
+  if (!a || !b || a->kind != b->kind || a->type != b->type || a->value != b->value ||
+      a->color_space != b->color_space || a->channels != b->channels || a->op != b->op ||
+      a->scale != b->scale || a->flip_bitangent != b->flip_bitangent || a->primvar != b->primvar ||
+      a->channel != b->channel || !SameAffine(a->uv, b->uv) || !SameImage(a->image, b->image) ||
+      !SameProjection(a->projection, b->projection) || a->inputs.size() != b->inputs.size())
+    return false;
+  for (size_t i = 0; i < a->inputs.size(); ++i)
+    if (!SameTexture(a->inputs[i], b->inputs[i], same)) return false;
+  same->insert({a.get(), b.get()});
+  return true;
+}
+
+}  // namespace
+
+bool SameTexture(const TexturePtr& a, const TexturePtr& b) {
+  std::set<std::pair<const TextureNode*, const TextureNode*>> same;
+  return SameTexture(a, b, &same);
 }
 
 TexturePtr PrimvarTexture(const std::string& name, ValueType type) {
@@ -371,7 +440,7 @@ void SetValue(SurfaceSpec* out, const Blended& b, const SurfaceValue& v) {
 SurfaceValue Blend(const SurfaceValue& a, const SurfaceValue& b, const SurfaceValue& amount,
                    SurfaceInput::Type type) {
   if (!a.texture && !b.texture && a.constant == b.constant) return a;
-  if (a.texture && a.texture == b.texture) return a;
+  if (a.texture && SameTexture(a.texture, b.texture)) return a;
   SurfaceValue out;
   const bool from_black = !a.texture && a.constant == Vec3{};
   if (from_black && amount.texture && type == kFloatInput && !b.texture) {
@@ -396,7 +465,7 @@ bool MergeMix(const SurfaceMix& mix, SurfaceSpec* out) {
   const SurfaceInput *normal_a = a.Find("geometry_normal"), *normal_b = b.Find("geometry_normal");
   const bool black_a = IsBlack(a), black_b = IsBlack(b);
   if (normal_a && normal_b && !black_a && !black_b &&
-      normal_a->value.texture != normal_b->value.texture)
+      !SameTexture(normal_a->value.texture, normal_b->value.texture))
     return false;
   if (IsThin(a) != IsThin(b) && !IsOpaqueBase(IsThin(a) ? b : a)) return false;
   for (const SurfaceSpec* s : {&a, &b})

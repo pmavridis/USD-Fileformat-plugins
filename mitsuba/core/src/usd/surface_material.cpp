@@ -1,5 +1,6 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
+// Modified by Pavlos Mavridis, 2026: channel, combine and luminance nodes, images as tables.
 
 #include "usd_scene_import/usd/surface_material.h"
 
@@ -366,7 +367,18 @@ class Builder {
     if (s.closest)
       net_.SetInput(image, "filtertype", SdfValueTypeNames->String,
                     VtValue(std::string("closest")));
-    net_.Connect(image, "texcoord", SdfValueTypeNames->Float2, Uv(s.uv, position, s.projection));
+    if (t.inputs.empty()) {
+      net_.Connect(image, "texcoord", SdfValueTypeNames->Float2, Uv(s.uv, position, s.projection));
+    } else {
+      UsdShadeShader at = Node(Join(position, "table_uv"), "ND_combine2_vector2",
+                               SdfValueTypeNames->Float2);
+      Bind(at, "in1", Build(t.inputs[0], Join(position, "table")));
+      // The top edge, which a clamped address reads as the first row.
+      net_.SetInput(at, "in2", SdfValueTypeNames->Float, VtValue(1.0f));
+      net_.Connect(image, "texcoord", SdfValueTypeNames->Float2, at);
+      // Matterhorn picks a mip by the footprint of the surface, which says nothing of a table.
+      net_.SetInput(image, "mh:maxLod", SdfValueTypeNames->Int, VtValue(0));
+    }
     if (t.channels == ImageChannels::kAlpha) {
       std::string alpha;
       UsdShadeShader node = Node(Join(position, "image_a"), "ND_extract_color4",
@@ -514,6 +526,29 @@ class Builder {
         result = Make(reader, ValueType::kVector3, name);
         break;
       }
+      case TextureNode::Kind::kChannel: {
+        const Operand color = Build(t.inputs[0], position);
+        std::string name;
+        UsdShadeShader node = Node(color.name + "_" + "rgb"[t.channel], "ND_extract_color3",
+                                   SdfValueTypeNames->Float, &name);
+        Bind(node, "in", color);
+        net_.SetInput(node, "index", SdfValueTypeNames->Int, VtValue(t.channel));
+        result = Make(node, ValueType::kFloat, name);
+        break;
+      }
+      case TextureNode::Kind::kCombine: {
+        const std::string self = Join(position, "combine");
+        const Operand channels[] = {Build(t.inputs[0], self + "_r"), Build(t.inputs[1], self + "_g"),
+                                    Build(t.inputs[2], self + "_b")};
+        std::string name;
+        UsdShadeShader node = Node(self, "ND_combine3_color3", UsdType(ValueType::kColor), &name);
+        for (int i = 0; i < 3; ++i) Bind(node, "in" + std::to_string(i + 1), channels[i]);
+        result = Make(node, ValueType::kColor, name);
+        break;
+      }
+      case TextureNode::Kind::kLuminance:
+        result = Luminance(Build(t.inputs[0], position));
+        break;
       case TextureNode::Kind::kBump: {
         const std::string self = Join(position, "bump");
         const Operand height = Build(t.inputs[0], self + "_height");

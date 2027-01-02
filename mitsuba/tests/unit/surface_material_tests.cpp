@@ -1,5 +1,6 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
+// Modified by Pavlos Mavridis, 2026: images as tables.
 //
 // Authoring of OpenPBR surfaces and texture graphs, read back through UsdShade.
 
@@ -237,6 +238,29 @@ TEST(AFirstChannelImageReadsColourAndExtractsRed) {
   UsdShadeShader img = Source(extract, "in");
   CHECK_EQ(IdOf(img), std::string("ND_image_color3"));
   CHECK_EQ(ColorSpaceOf(img, "file"), std::string("srgb_texture"));
+}
+
+TEST(TablesAreReadAtAValueWithoutMips) {
+  UsdStageRefPtr stage = UsdStage::CreateInMemory();
+  const auto table = [](int channel) {
+    return TableTexture(File("table.exr"), ImageChannels::kFloat,
+                        ChannelTexture(ImageTexture(File("a.png"), ImageChannels::kColor), channel));
+  };
+  SurfaceSpec spec;
+  spec.SetTexture("base_color", SurfaceInput::Type::kColor,
+                  CombineTexture(table(0), table(1), table(2)));
+  DefineSurfaceMaterial(stage, kPath, spec);
+  UsdShadeShader combine = Source(Node(stage, "Surface"), "base_color");
+  CHECK_EQ(IdOf(combine), std::string("ND_combine3_color3"));
+  UsdShadeShader img = Source(combine, "in2");
+  CHECK_EQ(IdOf(img), std::string("ND_image_float"));
+  CHECK_EQ(Value<int>(img, "mh:maxLod"), 0);
+  UsdShadeShader uv = Source(img, "texcoord");
+  CHECK_EQ(IdOf(uv), std::string("ND_combine2_vector2"));
+  CHECK_EQ(Value<float>(uv, "in2"), 1.0f);
+  UsdShadeShader channel = Source(uv, "in1");
+  CHECK_EQ(IdOf(channel), std::string("ND_extract_color3"));
+  CHECK_EQ(Value<int>(channel, "index"), 1);
 }
 
 TEST(UvMapsThatAreNotAScaleAndOffsetBecomeAnAffineGraph) {

@@ -1,10 +1,15 @@
 # Copyright 2025-2026 João Vítor Silva
 # SPDX-License-Identifier: Apache-2.0
+# Modified by Pavlos Mavridis, 2026: mitsubaLutMaxError.
 
-"""The invalidValues file format argument, the colour space tag on colour
+"""The invalidValues and mitsubaLutMaxError file format arguments, the colour space tag on colour
 constants and the file's normals kept next to flat ones."""
 
+import os
+import struct
+import tempfile
 import unittest
+import zlib
 
 from pxr import Tf, UsdShade
 
@@ -57,6 +62,47 @@ class InvalidValuesTest(t.StageTestCase):
             t.data("unsupported.xml") + ":SDF_FORMAT_ARGS:invalidValues=refuse")
         self.assertFalse(ok)
         self.assertIn("invalidValues=refuse", err)
+
+
+class LutMaxErrorTest(t.StageTestCase):
+    SCENE = """<scene version="3.0.0"><shape type="cube"><bsdf type="diffuse">
+        <texture name="reflectance" type="lut">
+            <texture name="input" type="bitmap"><string name="filename" value="a.png"/></texture>
+            <string name="filename" value="table.png"/><boolean name="curve" value="true"/>
+        </texture></bsdf></shape></scene>"""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        # A curve with a soft step, which a formula only comes close to.
+        row = bytes(round(255 / (1 + 2.718281828 ** ((128 - i) / 12))) for i in range(256))
+        png = b"\x89PNG\r\n\x1a\n"
+        for kind, body in ((b"IHDR", struct.pack(">IIBBBBB", 256, 1, 8, 0, 0, 0, 0)),
+                           (b"IDAT", zlib.compress(b"\0" + row)), (b"IEND", b"")):
+            png += struct.pack(">I", len(body)) + kind + body
+            png += struct.pack(">I", zlib.crc32(kind + body))
+        with open(os.path.join(folder.name, "table.png"), "wb") as f:
+            f.write(png)
+        self.scene = os.path.join(folder.name, "scene.xml")
+        with open(self.scene, "w", encoding="utf-8") as f:
+            f.write(self.SCENE)
+
+    def reads_the_table(self, **args):
+        stage = t.open_stage(self.scene, **args)
+        files = [p.GetAttribute("inputs:file").Get() for p in stage.Traverse()
+                 if p.HasAttribute("inputs:file")]
+        self.assertIn("a.png", [f.path for f in files])
+        return "table.png" in [f.path for f in files]
+
+    def test_the_limit_chooses_between_the_formula_and_the_table(self):
+        self.assertTrue(self.reads_the_table(mitsubaLutMaxError="0"))
+        self.assertFalse(self.reads_the_table(mitsubaLutMaxError="1"))
+
+    def test_a_malformed_limit_is_the_default(self):
+        default = self.reads_the_table()
+        for value in ("-1", "much", "nan", "inf", ""):
+            with self.subTest(value=value):
+                self.assertEqual(self.reads_the_table(mitsubaLutMaxError=value), default)
 
 
 class ColourSpaceTest(t.StageTestCase):

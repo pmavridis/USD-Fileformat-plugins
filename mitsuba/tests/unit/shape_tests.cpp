@@ -533,7 +533,7 @@ TEST(CurveFilesAreSplitOnEmptyLinesAndBadFilesAreDropped) {
   CHECK_NEAR(s.curves.widths[2], 0.5, 1e-6);  // the diameter
   CHECK(MessageContains(problems, "a B-spline needs 4 points per curve"));
   CHECK(MessageContains(problems, "not four numbers"));
-  CHECK(MessageContains(problems, ".packed container"));
+  CHECK(MessageContains(problems, ".packed file"));
 }
 
 TEST(MergeChildrenAreImportedInGroupsToo) {
@@ -753,3 +753,13 @@ TEST(Version05SceneUsesTheUpgradedNames) {
   CHECK_VEC(Apply(scene.sensors[0].local, (Vec3{0, 0, 0})), (Vec3{0, 0, 5}));
 }
 
+TEST(TheExposureOfTheFilmIsTheSensors) {
+  SceneDescription scene;
+  Problems problems;
+  CHECK(ParseMitsubaScene(
+      "<scene version=\"3.0.0\"><sensor type=\"perspective\"><film type=\"hdrfilm\"><postprocess "
+      "type=\"filmic\"><float name=\"exposure\" value=\"-2.5\"/></postprocess></film></sensor></scene>",
+      ParseOptions{}, &scene, &problems));
+  CHECK_EQ(scene.sensors.size(), 1u);
+  if (!scene.sensors.empty()) CHECK_NEAR(scene.sensors[0].exposure, -2.5, 1e-9);
+}

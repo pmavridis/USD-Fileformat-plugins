@@ -3,6 +3,7 @@
 //
 // The .packed containers and the expressions of math textures.
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -10,6 +11,7 @@
 
 #include "mitsuba/expression.h"
 #include "mitsuba/packed.h"
+#include "mitsuba/parser.h"
 #include "test_helpers.h"
 #include "test_support.h"
 
@@ -225,6 +227,61 @@ TEST(PackedTexturesKeepTheirBlocksInAKtx2File) {
   CHECK(!PackedTextureToKtx2(claim, &ktx2, &error));
 }
 
+TEST(PackedCurvesKeepTheirPointsAndDiameters) {
+  const auto entry = [](uint32_t middle, float radius) {
+    std::string e = "CURV", first, points;
+    for (uint32_t v : {1u, 2u, 5u}) Put(&e, v);
+    for (uint32_t v : {0u, middle, 5u}) Put(&first, v);
+    for (int i = 0; i < 5; ++i)
+      for (float v : {float(i), 0.0f, 1.0f, radius}) Put(&points, v);
+    PutArray(&e, first);
+    PutArray(&e, points);
+    return e;
+  };
+  CurvesData curves;
+  std::string error;
+  CHECK(ReadPackedCurves(entry(2, 0.5f), &curves, &error));
+  CHECK_EQ(curves.vertex_counts.size(), size_t(2));
+  CHECK_EQ(curves.vertex_counts[1], 3);
+  CHECK_EQ(curves.points.size(), size_t(5));
+  CHECK_NEAR(curves.points[4][0], 4, 0);
+  CHECK_NEAR(curves.widths[0], 1, 0);
+  for (const std::string& bad : {entry(6, 0.5f), entry(2, -1.0f), entry(2, 0.5f).substr(0, 40)}) {
+    CurvesData none;
+    CHECK(!ReadPackedCurves(bad, &none, &error));
+  }
+}
+
+TEST(ADisplacedShapeIsItsMeshWithADisplacement) {
+  ParseOptions options;
+  options.source_path = "scene/scene.xml";
+  options.mapper = [](const std::string&, FileBytes* bytes, std::string*) {
+    *bytes = Container({{"quad", MeshEntry()}});
+    return true;
+  };
+  SceneDescription scene;
+  Problems problems;
+  CHECK(ParseMitsubaScene(
+      "<scene version=\"3.0.0\"><sensor type=\"perspective\"/><bsdf type=\"diffuse\" id=\"wall\"/>"
+      "<shape type=\"displace\"><shape type=\"packed\" name=\"mesh\"><string name=\"filename\" "
+      "value=\"m.packed\"/><transform name=\"to_world\"><translate x=\"1\"/></transform></shape>"
+      "<texture type=\"bitmap\" name=\"height\"><string name=\"filename\" value=\"h.png\"/></texture>"
+      "<float name=\"scale\" value=\"2\"/><float name=\"midlevel\" value=\"0.5\"/>"
+      "<ref name=\"bsdf\" id=\"wall\"/><transform name=\"to_world\"><scale value=\"3\"/></transform>"
+      "</shape></scene>",
+      options, &scene, &problems));
+  CHECK_EQ(scene.shapes.size(), size_t(1));
+  if (scene.shapes.size() != 1) return;
+  const ShapeDesc& s = scene.shapes[0];
+  CHECK_EQ(s.mesh.points.size(), size_t(4));
+  CHECK_NEAR(s.local[12], 3, 1e-12);  // the mesh's own transform, then the shape's
+  CHECK(s.material >= 0);
+  if (s.material < 0) return;
+  const SurfaceSpec& surface = scene.materials[static_cast<size_t>(s.material)].surface;
+  CHECK(surface.displacement && surface.displacement->op == TextureNode::Op::kSubtract);
+  CHECK_NEAR(surface.displacement_scale, 2, 0);
+}
+
 TEST(MathExpressionsFollowCsPrecedence) {
   std::string error;
   auto value = [&](const char* text, const Vec3& in = {0.5, 0.25, 1}) {
@@ -297,4 +354,102 @@ TEST(MathExpressionsAreRecognisedByWhatTheyCompute) {
                 &error));
   CHECK(e.IsInput());
   CHECK(!e.IsNormalStrength(&strength) || strength == 1);
+}
+
+TEST(MathExpressionsThatAdjustSaturationNeedNoHue) {
+  MathExpression e;
+  std::string error;
+  const auto parse = [&](const char* hue, const char* saturation, const char* value) {
+    return e.Parse(std::string("tmp[0] = rgb_to_hsv(in[0]); tmp[1] = hsv_to_rgb(rgb(tmp[0].r + (") +
+                       hue + ") + 0.5, clip(tmp[0].g * (" + saturation + "), 0, 1), tmp[0].b * (" +
+                       value + "))); lerp(in[0], max(tmp[1], 0), (1.0))",
+                   &error);
+  };
+  HsvAdjust adjust;
+  CHECK(parse("0.5", "0.4", "0.5"));
+  CHECK(e.IsHsvAdjust(&adjust));
+  CHECK_NEAR(adjust.hue, 0, 0);
+  CHECK_NEAR(adjust.saturation, 0.4, 1e-9);
+  CHECK_NEAR(adjust.value, 0.5, 1e-9);
+  CHECK(parse("0.6", "1.5", "1.0"));
+  CHECK(e.IsHsvAdjust(&adjust));
+  CHECK_NEAR(adjust.hue, 0.1, 1e-9);
+  CHECK_NEAR(adjust.saturation, 1.5, 1e-9);
+  CHECK(e.Parse("in[0] * rgb(1, 0.5, 1)", &error));
+  CHECK(!e.IsHsvAdjust(&adjust));
+
+  const TexturePtr image = UnitImage(ImageChannels::kColor);
+  // The brightest channel alone for no saturation, and the image for no change.
+  adjust = HsvAdjust{};
+  CHECK(HsvTexture(image, adjust) == image);
+  adjust.saturation = 0;
+  TexturePtr t = HsvTexture(image, adjust);
+  CHECK(t && t->type == ValueType::kColor);
+  adjust.saturation = 0.4;
+  t = HsvTexture(image, adjust);
+  CHECK(t && t->op == TextureNode::Op::kAdd && t->inputs[1]->type == ValueType::kFloat);
+  // Only a raised saturation can leave the range.
+  adjust.saturation = 2;
+  t = HsvTexture(image, adjust);
+  CHECK(t && t->op == TextureNode::Op::kMax);
+}
+
+TEST(NestedAdjustmentsShareTheirInputs) {
+  // Each reads its input four times, so following every path would not end.
+  ImageSource file;
+  file.file = "a.exr";
+  HsvAdjust adjust;
+  adjust.saturation = 0.9;
+  const auto nested = [&] {
+    TexturePtr t = ImageTexture(file, ImageChannels::kColor);
+    for (int i = 0; i < 40; ++i) t = HsvTexture(t, adjust);
+    return t;
+  };
+  CHECK(SameTexture(nested(), nested()));
+}
+
+TEST(MathExpressionsThatOverlayTwoTexturesNeedNoChoice) {
+  MathExpression e;
+  std::string error;
+  double amount = 0;
+  CHECK(e.Parse("tmp[0] = clip((0.4), 0, 1); in[0] < 0.5 ? in[0] * (1 - tmp[0] + 2 * tmp[0] * in[1]) "
+                ": 1 - (1 - tmp[0] + 2 * tmp[0] * (1 - in[1])) * (1 - in[0])",
+                &error));
+  CHECK(e.IsOverlay(&amount));
+  CHECK_NEAR(amount, 0.4, 1e-9);
+  const TexturePtr image = UnitImage(ImageChannels::kColor);
+  const TexturePtr t = OverlayTexture(image, image, amount);
+  CHECK(t && t->type == ValueType::kColor && t->unit_range);
+  CHECK(e.Parse("in[0] * in[1]", &error));
+  CHECK(!e.IsOverlay(&amount));
+}
+
+TEST(ABillboardLightKeepsThePeakAndThePowerOfItsProfile) {
+  // A BC4 profile of one column: 1 over the first 48 of 192 rows, 45 degrees, and 0 after them.
+  std::string entry = TextureEntry(4, 0, 1, 192);
+  std::string blocks;
+  for (int i = 0; i < 48; ++i) blocks += std::string(i < 12 ? "\xff\xff" : "\0\0", 2) + std::string(6, '\0');
+  entry.resize(20);
+  PutArray(&entry, blocks);
+  ParseOptions options;
+  options.source_path = "scene/scene.xml";
+  options.mapper = [&](const std::string&, FileBytes* bytes, std::string*) {
+    *bytes = Container({{"ies", entry}});
+    return true;
+  };
+  SceneDescription scene;
+  Problems problems;
+  CHECK(ParseMitsubaScene(
+      "<scene version=\"3.0.0\"><sensor type=\"perspective\"/><texture type=\"bitmap\" id=\"p\">"
+      "<string name=\"filename\" value=\"t.packed\"/><string name=\"name\" value=\"ies\"/></texture>"
+      "<shape type=\"billboard_light\"><float name=\"radius\" value=\"0.1\"/><rgb name=\"intensity\" "
+      "value=\"5 5 5\"/><ref name=\"profile\" id=\"p\"/></shape></scene>",
+      options, &scene, &problems));
+  CHECK_EQ(scene.lights.size(), size_t(1));
+  if (scene.lights.size() != 1) return;
+  const LightDesc& l = scene.lights[0];
+  CHECK(l.kind == LightDesc::Kind::kSpot);
+  CHECK_NEAR(l.radiance[0], 5, 1e-6);
+  // A cosine's power n emits 2 pi / (n + 1), and a cone of 45 degrees 2 pi (1 - cos 45).
+  CHECK_NEAR(l.focus, 1 / (1 - std::sqrt(0.5)) - 1, 0.05);
 }

@@ -1,0 +1,14 @@
+<scene version="3.0.0">
+  <!-- The integrator's clamp in exposed units: 20 times 2^2, the exposure of the camera. -->
+  <integrator type="path">
+    <float name="clamp_indirect" value="20"/>
+  </integrator>
+  <sensor type="perspective">
+    <float name="fov" value="40"/>
+    <film type="hdrfilm">
+      <integer name="width" value="64"/><integer name="height" value="64"/>
+      <postprocess type="filmic"><float name="exposure" value="2"/></postprocess>
+    </film>
+  </sensor>
+  <shape type="cube"/>
+</scene>

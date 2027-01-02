@@ -1,5 +1,6 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
+// Modified by Pavlos Mavridis, 2026: the focus of a cone.
 
 #include "usd_scene_import/usd/lights.h"
 
@@ -66,6 +67,7 @@ UsdLuxSphereLight DefineSphereLight(const UsdStagePtr& stage, const SdfPath& pat
     shaping.CreateShapingConeAngleAttr().Set(static_cast<float>(cone.angle));
     shaping.CreateShapingConeSoftnessAttr().Set(
         static_cast<float>(std::clamp(cone.softness, 0.0, 1.0)));
+    if (cone.focus > 0) shaping.CreateShapingFocusAttr().Set(static_cast<float>(cone.focus));
   }
   SetLocal(light.GetPrim(), local);
   return light;

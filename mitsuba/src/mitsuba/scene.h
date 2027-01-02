@@ -1,6 +1,6 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Pavlos Mavridis, 2026: visibility, rect lights and shifted lenses.
+// Modified by Pavlos Mavridis, 2026: visibility, rect lights, shifted lenses, exposure and the clamp.
 //
 // The scene description a Mitsuba file is read into: plain data with no
 // OpenUSD types. The parser and interpreter fill it, the authoring step turns
@@ -93,6 +93,7 @@ struct LightDesc {
   usd_scene_import::Vec3 radiance{1, 1, 1};
   double cutoff_angle = 0;  // kSpot, degrees
   double beam_width = 0;    // kSpot, degrees
+  double focus = 0;         // kSpot: the intensity falls by this power of the cosine to the axis
   double radius = 0;        // kPoint, kSpot: that of a sphere; 0: a point
   double angle = 0;         // kDirectional: the opening angle in degrees; 0: parallel rays
   double width = 0, height = 0;  // kRect
@@ -122,6 +123,7 @@ struct SensorDesc {
   double far_clip = 10000;
   double focus_distance = 0;
   double aperture_radius = 0;  // thinlens only, scene units
+  double exposure = 0;         // of the film's postprocess, in stops
   int width = 768;             // the film, Mitsuba's default size when not given
   int height = 576;
 };
@@ -141,6 +143,8 @@ struct SceneDescription {
   // Mitsuba's counting: 1 shows emission only, 2 adds direct light. 0: none
   // given, or -1 (unlimited), and nothing is authored.
   int max_depth = 0;
+  // The integrator's limit on the radiance of one indirect contribution, before exposure. 0: none.
+  double clamp_indirect = 0;
   // The warnings about dropped elements, "line N: message", for the layer
   // metadata.
   std::vector<std::string> dropped;

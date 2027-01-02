@@ -404,6 +404,43 @@ bool MathExpression::IsNormalStrength(double* strength) const {
   });
 }
 
+bool MathExpression::IsHsvAdjust(HsvAdjust* adjust) const {
+  if (inputs_ != 1 || !color_) return false;
+  HsvAdjust a;
+  a.value = Evaluate({{1, 1, 1}})[0];
+  if (!(a.value > 0) || !std::isfinite(a.value)) return false;
+  // A pale red keeps its saturation's factor below the limit, and its hue is 0.
+  constexpr double kPale = 0.05;
+  const Vec3 pale = Convert(kRgbToHsv, Evaluate({{1, 1 - kPale, 1 - kPale}}));
+  a.saturation = pale[1] / kPale;
+  a.hue = a.saturation > 0 ? pale[0] : 0;
+  const auto near = [](double v, double target) { return std::fabs(v - target) < 1e-6; };
+  for (double* v : {&a.saturation, &a.value})
+    if (near(*v, 1)) *v = 1;
+  if (near(a.saturation, 0)) a.saturation = 0;
+  if (near(a.hue, 0) || near(a.hue, 1) || a.saturation == 0) a.hue = 0;
+  *adjust = a;
+  return Matches([a](const Vec3& in) {
+    const Vec3 hsv = Convert(kRgbToHsv, in);
+    return Convert(kHsvToRgb, {hsv[0] + a.hue, std::clamp(hsv[1] * a.saturation, 0.0, 1.0),
+                               hsv[2] * a.value});
+  });
+}
+
+bool MathExpression::IsOverlay(double* amount) const {
+  if (inputs_ != 2 || color_) return false;
+  // 0.5 is unchanged by 0.5, and by 0 it loses half the amount.
+  const double t = 1 - 2 * Evaluate({{0.5, 0.5, 0.5}, {0, 0, 0}})[0];
+  *amount = t;
+  for (double a : {0.0, 0.2, 0.49, 0.5, 0.7, 1.0})
+    for (double b : {0.0, 0.3, 0.5, 0.8, 1.0}) {
+      const double overlay = 2 * a * b + std::max(2 * a - 1, 0.0) * (1 - 2 * b);
+      const double value = Evaluate({{a, a, a}, {b, b, b}})[0];
+      if (!(std::fabs(value - (a + (overlay - a) * t)) < 1e-6)) return false;
+    }
+  return true;
+}
+
 // ---- the texture graph
 
 namespace {
@@ -487,6 +524,39 @@ Ranged Combine(TextureNode::Op op, const Ranged& a, const Ranged& b) {
   return out;
 }
 
+// `texture` with what its nodes tell of its values. `known` holds the nodes done, because a graph
+// reaches one by many paths.
+Ranged RangeOf(const TexturePtr& texture, std::map<const TextureNode*, Ranged>* known) {
+  if (const auto it = known->find(texture.get()); it != known->end()) return it->second;
+  Ranged r;
+  r.texture = texture;
+  if (r.IsConstant()) {
+    r = FromConstant(texture->value, r.IsColor());
+  } else if (texture->unit_range ||
+             (texture->kind == TextureNode::Kind::kImage && texture->image.unit_range)) {
+    r.low = 0;
+    r.high = 1;
+  } else if (texture->kind == TextureNode::Kind::kBinary) {
+    const Ranged result = Combine(texture->op, RangeOf(texture->inputs[0], known),
+                                  RangeOf(texture->inputs[1], known));
+    r.low = result.low;
+    r.high = result.high;
+  } else if (texture->kind == TextureNode::Kind::kChannel ||
+             texture->kind == TextureNode::Kind::kLuminance) {
+    const Ranged color = RangeOf(texture->inputs[0], known);
+    r.low = color.low;
+    r.high = color.high;
+  }
+  return known->emplace(texture.get(), r).first->second;
+}
+
+Ranged RangeOf(const TexturePtr& texture) {
+  std::map<const TextureNode*, Ranged> known;
+  return RangeOf(texture, &known);
+}
+
+Ranged Number(double v) { return FromConstant({v, v, v}, false); }
+
 Ranged Lerp(const Ranged& a, const Ranged& b, const Ranged& t) {
   if (t.Is(0)) return a;
   if (t.Is(1)) return b;
@@ -515,6 +585,48 @@ Ranged Lerp(const Ranged& a, const Ranged& b, const Ranged& t) {
 
 }  // namespace
 
+TexturePtr HsvTexture(const TexturePtr& color, const HsvAdjust& adjust) {
+  using Op = TextureNode::Op;
+  const Ranged x = RangeOf(color);
+  if (!x.IsColor() || adjust.saturation == 1)
+    return Combine(Op::kMultiply, x, Number(adjust.value)).texture;
+  Ranged channel[3];
+  for (int i = 0; i < 3; ++i) {
+    channel[i] = x;
+    channel[i].texture = usd_scene_import::ChannelTexture(color, i);
+  }
+  const Ranged brightest =
+      Combine(Op::kMax, Combine(Op::kMax, channel[0], channel[1]), channel[2]);
+  const Ranged kept = Combine(Op::kMultiply, x, Number(adjust.saturation * adjust.value));
+  const Ranged gray =
+      Combine(Op::kMultiply, brightest, Number((1 - adjust.saturation) * adjust.value));
+  if (adjust.saturation == 0) return AsColor(gray);
+  const Ranged sum = Combine(Op::kAdd, kept, gray);
+  return adjust.saturation > 1 ? Combine(Op::kMax, sum, Number(0)).texture : sum.texture;
+}
+
+TexturePtr OverlayTexture(const TexturePtr& base, const TexturePtr& over, double amount) {
+  using Op = TextureNode::Op;
+  const Ranged a = RangeOf(base), b = RangeOf(over);
+  // a (1 - t + 2 t b) + max(2 a - 1, 0) (t - 2 t b): both halves of the blend without a choice.
+  const Ranged twice = Combine(Op::kMultiply, b, Number(2 * amount));
+  const Ranged dark = Combine(Op::kMultiply, a, Combine(Op::kAdd, twice, Number(1 - amount)));
+  const Ranged above = Combine(
+      Op::kMax, Combine(Op::kSubtract, Combine(Op::kMultiply, a, Number(2)), Number(1)), Number(0));
+  const Ranged light =
+      Combine(Op::kMultiply, above, Combine(Op::kSubtract, Number(amount), twice));
+  const TexturePtr sum = Combine(Op::kAdd, dark, light).texture;
+  if (a.low < 0 || a.high > 1 || b.low < 0 || b.high > 1 || amount > 1) return sum;
+  auto bounded = std::make_shared<TextureNode>(*sum);
+  bounded->unit_range = true;
+  return bounded;
+}
+
+TexturePtr UnitRangeTexture(const TexturePtr& texture) {
+  using Op = TextureNode::Op;
+  return Combine(Op::kMin, Combine(Op::kMax, RangeOf(texture), Number(0)), Number(1)).texture;
+}
+
 TexturePtr MathExpression::ToTexture(const std::vector<TexturePtr>& in, std::string* error) const {
   using Node = TextureNode::Op;
   std::vector<Ranged> values;
@@ -538,15 +650,7 @@ TexturePtr MathExpression::ToTexture(const std::vector<TexturePtr>& in, std::str
       continue;
     }
     if (s.op == Op::kInput) {
-      Ranged r;
-      r.texture = in[static_cast<size_t>(s.index)];
-      if (r.IsConstant()) {
-        r = FromConstant(r.texture->value, r.IsColor());
-      } else if (r.texture->kind == TextureNode::Kind::kImage && r.texture->image.unit_range) {
-        r.low = 0;
-        r.high = 1;
-      }
-      values.push_back(std::move(r));
+      values.push_back(RangeOf(in[static_cast<size_t>(s.index)]));
       continue;
     }
     Ranged a[3];
@@ -599,6 +703,16 @@ TexturePtr MathExpression::ToTexture(const std::vector<TexturePtr>& in, std::str
           values.push_back(Combine(Node::kDivide, FromConstant({1, 1, 1}, false), a[0]));
         else
           return fail("it applies a function to a texture that is not imported");
+        break;
+      }
+      case Op::kChannel:
+      case Op::kLuminance: {
+        Ranged r = a[0];  // a number is its own channel
+        if (r.IsColor())
+          r.texture = s.op == Op::kChannel
+                          ? usd_scene_import::ChannelTexture(a[0].texture, s.index)
+                          : usd_scene_import::LuminanceTexture(a[0].texture);
+        values.push_back(std::move(r));
         break;
       }
       case Op::kBinary:

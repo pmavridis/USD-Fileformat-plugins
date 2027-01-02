@@ -1,10 +1,11 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Pavlos Mavridis, 2026: .packed and math textures, Blender's bump, merged blends.
+// Modified by Pavlos Mavridis, 2026: .packed, math and lut textures, displacement, Blender's bump, merged blends.
 
 #include "mitsuba/materials.h"
 #include "mitsuba/exr_space.h"
 #include "mitsuba/expression.h"
+#include "mitsuba/lut.h"
 #include "mitsuba/packed.h"
 
 #include <algorithm>
@@ -393,7 +394,10 @@ bool MaterialReader::ReadFloat(const Element& el, Reading* r, const char* name, 
   if (const Element* t = TextureElement(el, name)) {
     TexturePtr tex = BuildTexture(*t, false, 0);
     if (!tex) return false;
-    out->SetTexture(tex);
+    if (tex->kind == TextureNode::Kind::kConstant && tex->type == usd_scene_import::ValueType::kFloat)
+      *out = tex->value[0];
+    else
+      out->SetTexture(tex);
     return true;
   }
   const Value* v = FindProp(el, name);
@@ -419,7 +423,8 @@ bool MaterialReader::ReadColor(const Element& el, Reading* r, const char* name, 
   if (const Element* t = TextureElement(el, name)) {
     TexturePtr tex = BuildTexture(*t, true, 0);
     if (!tex) return false;
-    out->SetTexture(tex);
+    if (tex->kind == TextureNode::Kind::kConstant) *out = tex->value;
+    else out->SetTexture(tex);
     return true;
   }
   Vec3 rgb{};
@@ -678,13 +683,25 @@ TexturePtr MaterialReader::BuildTexture(const Element& el, bool as_color, int de
   }
 
   if (el.type == "math") return BuildMath(el, as_color, depth);
-  if (el.type == "lut") return BuildLut(el, as_color);
+  if (el.type == "lut") return BuildLut(el, as_color, depth);
+
+  if (el.type == "srgb") {
+    // The same color everywhere, as linear values that may exceed 1.
+    const Value* v = FindProp(el, "color");
+    if (v && (v->kind == Value::Kind::kVector || v->kind == Value::Kind::kPoint ||
+              v->kind == Value::Kind::kRgb)) {
+      const Vec3 rgb = v->srgb ? usd_scene_import::SrgbToLinear(v->vec) : v->vec;
+      return as_color ? ConstantColor(rgb) : ConstantFloat(usd_scene_import::Luminance(rgb));
+    }
+    Drop(el, "an srgb texture without a color is dropped");
+    return nullptr;
+  }
 
   const std::string quoted = KnownTextureTypes().count(el.type)
                                  ? "a texture of type \"" + el.type + "\""
                                  : std::string("a texture of an unrecognised type");
   Drop(el, quoted + " is not supported and is dropped (only bitmap, checkerboard, "
-                    "mesh_attribute, scale, math and lut are)");
+                    "mesh_attribute, scale, math, lut and srgb are)");
   return nullptr;
 }
 
@@ -759,6 +776,15 @@ TexturePtr MaterialReader::BuildMath(const Element& el, bool as_color, int depth
                   depth, &inputs))
     return nullptr;
   if (same) return inputs[0];
+  HsvAdjust hsv;
+  if (expression.IsHsvAdjust(&hsv) && inputs[0]->kind != TextureNode::Kind::kConstant) {
+    if (hsv.hue != 0)
+      Drop(el, "the hue shift of a math texture is not imported; its saturation and value are");
+    return HsvTexture(inputs[0], hsv);
+  }
+  double overlay = 0;
+  if (expression.IsOverlay(&overlay) && inputs[0]->kind != TextureNode::Kind::kConstant)
+    return OverlayTexture(inputs[0], inputs[1], overlay);
   if (TexturePtr out = expression.ToTexture(inputs, &error)) {
     if (!as_color || out->type == usd_scene_import::ValueType::kColor) return out;
     return out->kind == TextureNode::Kind::kConstant
@@ -770,33 +796,95 @@ TexturePtr MaterialReader::BuildMath(const Element& el, bool as_color, int depth
   return inputs.empty() ? nullptr : inputs[0];
 }
 
-TexturePtr MaterialReader::BuildLut(const Element& el, bool as_color) {
-  const Value* input = FindProp(el, "input");
+const LutTable* MaterialReader::ReadLut(const Element& el, const std::string& name,
+                                        std::string* error) {
+  namespace fs = std::filesystem;
+  *error = "the table needs a file location for the scene and none is known";
+  if (!options_ || !options_->reader || options_->source_path.empty()) return nullptr;
+  std::vector<std::string> paths;
+  for (const std::string& dir : tree_.file_dirs[static_cast<size_t>(el.file)]) {
+    const std::string path = (fs::u8path(dir) / fs::u8path(name)).lexically_normal().u8string();
+    auto it = luts_.find(path);
+    if (it == luts_.end()) {
+      auto& [table, why] = luts_[path];
+      // The reader opens it first: it refuses paths that must not be read, and records the file.
+      std::string bytes;
+      if (options_->reader(path, size_t(1) << 24, &bytes, &why)) ReadLutTable(path, &table, &why);
+      it = luts_.find(path);
+    }
+    if (it->second.second.empty()) return &it->second.first;
+    *error = it->second.second;
+    paths.push_back(path);
+  }
+  if (options_->unread) options_->unread(paths);
+  return nullptr;
+}
+
+TexturePtr MaterialReader::BuildLut(const Element& el, bool as_color, int depth) {
   const Value* filename = FindProp(el, "filename");
-  const Value* curve = FindProp(el, "curve");
-  if (!input || (input->kind != Value::Kind::kFloat && input->kind != Value::Kind::kInteger) ||
-      !filename || filename->kind != Value::Kind::kString || (curve && curve->boolean)) {
-    Drop(el, "a lut texture is imported only for a constant input and a table in a file, and is "
-             "dropped");
+  const Value* curve_prop = FindProp(el, "curve");
+  // A curve maps each channel of its input, and a ramp the input's luminance to a color.
+  const bool curve = curve_prop && curve_prop->boolean;
+  std::string error = "it names no file";
+  const LutTable* table = filename && filename->kind == Value::Kind::kString
+                              ? ReadLut(el, filename->text, &error)
+                              : nullptr;
+  if (!table) {
+    Drop(el, "the table of a lut texture cannot be read and the texture is dropped: " + error);
     return nullptr;
   }
   auto number = [&](const char* name, double fallback) {
     const Value* v = FindProp(el, name);
-    return v && v->kind == Value::Kind::kFloat ? v->number : fallback;
+    return v && (v->kind == Value::Kind::kFloat || v->kind == Value::Kind::kInteger) ? v->number
+                                                                                     : fallback;
   };
   const double low = number("input_min", 0), high = number("input_max", 1);
-  // One entry of the table: every point of the surface looks it up at the same place.
-  usd_scene_import::ImageSource image;
-  image.file = AssetPathFor(el, tree_, filename->text);
-  image.color_space = HasLdrExtension(filename->text) ? "srgb_texture" : "lin_rec709";
-  image.unit_range = HasLdrExtension(filename->text);
-  image.wrap_u = image.wrap_v = "clamp";
+  if (!(high > low)) {
+    Drop(el, "a lut texture with an empty input range is dropped");
+    return nullptr;
+  }
   const Value* filter = FindProp(el, "filter_type");
-  image.closest = filter && filter->text == "nearest";
-  image.uv.a = image.uv.d = 0;
-  image.uv.e = high > low ? std::clamp((input->number - low) / (high - low), 0.0, 1.0) : 0;
-  image.uv.f = 0.5;
-  return ImageTexture(image, as_color ? ImageChannels::kColor : ImageChannels::kLuminance);
+  const bool nearest = filter && filter->text == "nearest";
+
+  TexturePtr input;
+  if (const Element* t = TextureElement(el, "input")) {
+    input = BuildTexture(*t, as_color && curve, depth + 1);
+    if (!input) return nullptr;
+  } else {
+    Vec3 value{};
+    const Value* v = FindProp(el, "input");
+    if (v && (v->kind == Value::Kind::kFloat || v->kind == Value::Kind::kInteger))
+      value = Uniform(v->number);
+    else if (ReadRgbProperty(el, "input", Reporter(), &value, SpectrumUse::kReflectance) <= 0) {
+      Drop(el, "a lut texture without an input is dropped");
+      return nullptr;
+    }
+    input = curve && as_color ? ConstantColor(value)
+                              : ConstantFloat(usd_scene_import::Luminance(value));
+  }
+  const bool color_input = input->type == usd_scene_import::ValueType::kColor;
+  if (input->kind == TextureNode::Kind::kConstant) {
+    Vec3 at = color_input ? input->value : Uniform(input->value[0]);
+    for (double& x : at) x = (x - low) / (high - low);
+    const Vec3 value = table->Lookup(at, nearest);
+    return as_color ? ConstantColor(value) : ConstantFloat(usd_scene_import::Luminance(value));
+  }
+  if (low != 0 || high != 1)
+    input = BinaryTexture(Op::kMultiply,
+                          BinaryTexture(Op::kSubtract, input, ConstantFloat(low)),
+                          ConstantFloat(1 / (high - low)));
+  const LutFit& fit = lut_fits_.try_emplace(table).first->second;
+  if (fit.numerator.empty()) lut_fits_[table] = FitLut(*table, options_->lut_max_error);
+  TexturePtr out;
+  if (fit.error <= options_->lut_max_error) {
+    out = LutTexture(fit, *table, UnitRangeTexture(input));
+  } else {
+    usd_scene_import::ImageSource image;
+    image.file = AssetPathFor(el, tree_, filename->text);
+    out = LutImage(image, *table, nearest, input);
+  }
+  if (!as_color || out->type == usd_scene_import::ValueType::kColor) return out;
+  return BinaryTexture(Op::kMultiply, ConstantColor(Uniform(1)), out);
 }
 
 TexturePtr MaterialReader::BuildNormalMap(const Element& bsdf, bool* problem) {
@@ -1746,7 +1834,7 @@ namespace {
 bool TextureUsesTexcoords(const usd_scene_import::TexturePtr& t, std::set<const void*>* seen) {
   if (!t || !seen->insert(t.get()).second) return false;
   using Kind = usd_scene_import::TextureNode::Kind;
-  if (t->kind == Kind::kImage) return true;
+  if (t->kind == Kind::kImage && t->inputs.empty()) return true;
   if (t->kind == Kind::kChecker &&
       t->projection.kind == usd_scene_import::TexcoordProjection::Kind::kUv)
     return true;
@@ -1863,6 +1951,19 @@ int MaterialReader::ForUvFrame(int index, const UvFrame& frame) {
   }
   variants.made.emplace_back(frame, at);
   return at;
+}
+
+int MaterialReader::Displaced(int index, const Element& height, double scale, double midlevel) {
+  if (index < 0 || index >= static_cast<int>(materials_.size())) return index;
+  TexturePtr texture = BuildTexture(height, false, 0);
+  if (!texture || scale == 0) return index;
+  if (midlevel != 0) texture = BinaryTexture(Op::kSubtract, texture, ConstantFloat(midlevel));
+  MaterialDesc d = materials_[static_cast<size_t>(index)];
+  d.name += "_displaced";
+  d.surface.displacement = std::move(texture);
+  d.surface.displacement_scale = scale;
+  materials_.push_back(std::move(d));
+  return static_cast<int>(materials_.size()) - 1;
 }
 
 bool MaterialReader::UsesTexcoords(int index) const {

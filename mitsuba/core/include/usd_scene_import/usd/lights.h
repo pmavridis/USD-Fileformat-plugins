@@ -1,5 +1,6 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
+// Modified by Pavlos Mavridis, 2026: the focus of a cone.
 //
 // UsdLux lights from plain descriptions. Every light authors `color`,
 // `intensity`, `exposure` and `normalize` explicitly. With `normalize` false
@@ -38,6 +39,7 @@ struct LightInputs {
 struct ConeShaping {
   double angle = 0;  // 0 or less: no cone is authored
   double softness = 0;
+  double focus = 0;
 };
 
 // A dome light. `texture` is an asset path (empty: uniform dome) read as a

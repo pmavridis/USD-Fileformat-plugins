@@ -1,6 +1,6 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Pavlos Mavridis, 2026: the files a scene reads are reported, and containers mapped.
+// Modified by Pavlos Mavridis, 2026: the files a scene reads are reported, and containers mapped; mitsubaLutMaxError.
 
 #include "mitsuba/fileFormat.h"
 
@@ -105,6 +105,20 @@ usd_mitsuba::AuthorOptions OptionsFromArguments(const SdfLayer& layer) {
   return options;
 }
 
+// The reading options, likewise.
+void ReadArguments(const SdfLayer& layer, usd_mitsuba::ParseOptions* options) {
+  const SdfFileFormat::FileFormatArguments& args = layer.GetFileFormatArguments();
+  const auto it = args.find("mitsubaLutMaxError");
+  if (it == args.end()) return;
+  double n = 0;
+  size_t used = 0;
+  if (usd_scene_import::ParseCNumber(it->second, &n, &used) && used == it->second.size() &&
+      n >= 0 && std::isfinite(n))
+    options->lut_max_error = n;
+  else
+    TF_WARN("mitsubaLutMaxError must be a number, 0 or more; %g is used", options->lut_max_error);
+}
+
 }  // namespace
 
 bool UsdMitsubaFileFormat::ReadText(SdfLayer* layer, const std::string& text,
@@ -123,6 +137,7 @@ bool UsdMitsubaFileFormat::ReadText(SdfLayer* layer, const std::string& text,
   usd_mitsuba::SceneDescription scene;
   usd_mitsuba::ParseOptions parse;
   parse.source_path = base_path;
+  ReadArguments(*layer, &parse);
   parse.reader = [](const std::string& path, size_t max_bytes, std::string* bytes,
                     std::string* error) {
     return usd_scene_import::ReadLocalFile(path, max_bytes, bytes, error);

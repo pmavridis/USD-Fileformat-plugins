@@ -966,6 +966,22 @@ TEST(BlendBsdfOfAnOpaqueAndAThinSurfaceKeepsBothLayers) {
   CHECK(t->Find("geometry_thin_walled") != nullptr);
 }
 
+TEST(BlendBsdfWithOneNormalMapOnBothSidesIsOneSurface) {
+  const std::string side = "<bsdf type=\"bumpmap\"><texture type=\"bitmap\">" +
+                           Str("filename", "a.png") +
+                           "<boolean name=\"raw\" value=\"true\"/></texture><bsdf type=\"diffuse\"/></bsdf>";
+  One m("<bsdf type=\"blendbsdf\">" + side + side + "</bsdf>");
+  CHECK(m.Tree() && !m.Tree()->mix);
+  CHECK(m.Tree() && m.Tree()->Find("geometry_normal"));
+}
+
+TEST(SrgbTexturesAreConstants) {
+  One m("<bsdf type=\"diffuse\"><texture name=\"reflectance\" type=\"srgb\"><vector name=\"color\" "
+        "x=\"1.5\" y=\"0.5\" z=\"0.25\"/><boolean name=\"unbounded\" value=\"true\"/></texture></bsdf>");
+  CHECK(m.P().base_color.IsConstant());
+  CHECK_NEAR(m.P().base_color.value[0], 1.5, kEps);
+}
+
 TEST(BlendBsdfStaysAMixWhereOneSurfaceCannotStandForBoth) {
   auto bump = [](const char* file) {
     return "<bsdf type=\"bumpmap\"><texture type=\"bitmap\">" + Str("filename", file) +

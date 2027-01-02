@@ -51,6 +51,9 @@ struct ParseOptions {
   int max_include_depth = 16;
   // Total number of <include> elements expanded; stops include bombs.
   int max_includes = 256;
+  // The largest error, of sRGB-encoded values, of a formula that stands for the table of a lut
+  // texture. Beyond it the table is read, which costs more than a smaller error is worth.
+  double lut_max_error = 0.03;
 };
 
 struct Value {

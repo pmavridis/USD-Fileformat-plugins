@@ -16,6 +16,25 @@
 
 namespace usd_mitsuba {
 
+// What Blender's Hue/Saturation/Value node does to a color.
+struct HsvAdjust {
+  double hue = 0;  // added, in turns
+  double saturation = 1, value = 1;  // factors
+};
+
+// The saturation and value of `adjust` applied to `color`, its hue shift left out. A saturation
+// raised past its limit is clamped by channel, which moves the middle one a little.
+usd_scene_import::TexturePtr HsvTexture(const usd_scene_import::TexturePtr& color,
+                                        const HsvAdjust& adjust);
+
+// Blender's overlay blend of `over` on `base`, by `amount`.
+usd_scene_import::TexturePtr OverlayTexture(const usd_scene_import::TexturePtr& base,
+                                            const usd_scene_import::TexturePtr& over,
+                                            double amount);
+
+// `texture` limited to [0, 1], itself where its values are known to lie there.
+usd_scene_import::TexturePtr UnitRangeTexture(const usd_scene_import::TexturePtr& texture);
+
 class MathExpression {
  public:
   // False, with the reason, for text that is not in Mitsuba's language.
@@ -42,6 +61,12 @@ class MathExpression {
   // Whether it scales the slope of the normal map in[0], as Blender's Normal
   // Map node does with its strength.
   bool IsNormalStrength(double* strength) const;
+
+  // Whether it adjusts the hue, saturation and value of in[0].
+  bool IsHsvAdjust(HsvAdjust* adjust) const;
+
+  // Whether it is the overlay blend of in[1] on in[0].
+  bool IsOverlay(double* amount) const;
 
  private:
   enum class Op {

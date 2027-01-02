@@ -1,6 +1,6 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Pavlos Mavridis, 2026: billboard lights and light visibility.
+// Modified by Pavlos Mavridis, 2026: billboard lights with profiles, and light visibility.
 //
 // Mitsuba emitters to light descriptions. No OpenUSD here.
 //
@@ -61,7 +61,10 @@ void InterpretEmitter(const Element& el, const SceneTree& tree, const WarnFn& wa
                       std::vector<LightDesc>* lights);
 
 // A `billboard_light` shape: a disk that faces whatever it lights, which a sphere light is too.
+// `profile` scales its intensity by the angle to its axis, evenly spaced from 0 to 180 degrees;
+// empty for none. A focus that keeps the peak and the power of the light stands for it.
 void InterpretBillboard(const Element& el, const WarnFn& warn, const RayVisibility& visibility,
+                        const std::vector<float>& profile,
                         std::vector<LightDesc>* lights);
 
 // The asset path to author for a file name that an element in `tree` refers to:

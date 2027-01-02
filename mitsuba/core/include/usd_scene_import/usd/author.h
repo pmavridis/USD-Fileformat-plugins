@@ -1,6 +1,6 @@
 // Copyright 2025-2026 João Vítor Silva
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Pavlos Mavridis, 2026: values per vertex and shifted lenses.
+// Modified by Pavlos Mavridis, 2026: values per vertex, shifted lenses and exposure.
 //
 // Authoring helpers: prims on a UsdStage from plain arrays and small
 // description structs. The plugins author into an in-memory stage and
@@ -141,6 +141,7 @@ struct CameraDesc {
   double horizontal_offset = 0, vertical_offset = 0;  // of the aperture's center
   double focus_distance = 0;
   double f_stop = 0;
+  double exposure = 0;  // in stops
   double near_clip = 0.01;
   double far_clip = 10000;
 };
