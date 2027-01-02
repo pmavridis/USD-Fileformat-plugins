@@ -777,11 +777,8 @@ TexturePtr MaterialReader::BuildMath(const Element& el, bool as_color, int depth
     return nullptr;
   if (same) return inputs[0];
   HsvAdjust hsv;
-  if (expression.IsHsvAdjust(&hsv) && inputs[0]->kind != TextureNode::Kind::kConstant) {
-    if (hsv.hue != 0)
-      Drop(el, "the hue shift of a math texture is not imported; its saturation and value are");
+  if (expression.IsHsvAdjust(&hsv) && inputs[0]->kind != TextureNode::Kind::kConstant)
     return HsvTexture(inputs[0], hsv);
-  }
   double overlay = 0;
   if (expression.IsOverlay(&overlay) && inputs[0]->kind != TextureNode::Kind::kConstant)
     return OverlayTexture(inputs[0], inputs[1], overlay);

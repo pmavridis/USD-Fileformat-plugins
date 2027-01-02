@@ -546,6 +546,16 @@ class Builder {
         result = Make(node, ValueType::kColor, name);
         break;
       }
+      case TextureNode::Kind::kHsvAdjust: {
+        const std::string self = Join(position, "hsvadjust");
+        const Operand color = Build(t.inputs[0], self + "_in");
+        std::string name;
+        UsdShadeShader node = Node(self, "ND_hsvadjust_color3", UsdType(ValueType::kColor), &name);
+        Bind(node, "in", color);
+        net_.SetInput(node, "amount", SdfValueTypeNames->Float3, VtValue(ToVec3f(t.value)));
+        result = Make(node, ValueType::kColor, name);
+        break;
+      }
       case TextureNode::Kind::kLuminance:
         result = Luminance(Build(t.inputs[0], position));
         break;

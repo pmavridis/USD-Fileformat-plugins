@@ -107,12 +107,13 @@ struct TextureNode {
     kChannel,    // one channel of a colour, a float
     kLuminance,  // the Rec. 709 luminance of a colour, a float
     kCombine,    // a colour of three floats
+    kHsvAdjust,  // a colour whose hue (in turns), saturation and value change by `value`
   };
   enum class Op { kAdd, kSubtract, kMultiply, kDivide, kPower, kMin, kMax };
 
   Kind kind = Kind::kConstant;
   ValueType type = ValueType::kFloat;
-  Vec3 value{};                                    // kConstant
+  Vec3 value{};                                    // kConstant, kHsvAdjust
   std::string color_space;                         // kConstant colours; empty: lin_rec709
   ImageSource image;                               // kImage
   ImageChannels channels = ImageChannels::kColor;  // kImage
@@ -131,7 +132,7 @@ struct TextureNode {
   // kBinary: a, b (b is of a's type, or a float when a is a colour or vector);
   // kMix: a, b, amount (float): a * (1 - amount) + b * amount;
   // kChecker: a, b: a where floor(u) + floor(v) is even, otherwise b;
-  // kNormalMap: the image; kBump: the height; kChannel, kLuminance: the colour;
+  // kNormalMap: the image; kBump: the height; kChannel, kLuminance, kHsvAdjust: the colour;
   // kCombine: the channels;
   // kImage: none, or a float. The image is then a table that the float looks up
   // along its first row, 0 to 1 from edge to edge, without mips.
@@ -150,6 +151,9 @@ TexturePtr NormalMapTexture(TexturePtr image, double scale, bool flip_bitangent 
 TexturePtr BumpTexture(TexturePtr height, double scale);
 TexturePtr ChannelTexture(TexturePtr color, int channel);
 TexturePtr LuminanceTexture(TexturePtr color);
+// Adds `hue` turns to the hue of `color` and multiplies its saturation and value (MaterialX
+// hsvadjust). A saturation above 1 can give values below 0.
+TexturePtr HsvAdjustTexture(TexturePtr color, double hue, double saturation, double value);
 TexturePtr CombineTexture(TexturePtr r, TexturePtr g, TexturePtr b);
 // `image` as a table that `at`, a float, looks up. Its `uv` and `projection` are not used.
 TexturePtr TableTexture(const ImageSource& image, ImageChannels channels, TexturePtr at);

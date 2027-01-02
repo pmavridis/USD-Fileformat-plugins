@@ -356,7 +356,7 @@ TEST(MathExpressionsAreRecognisedByWhatTheyCompute) {
   CHECK(!e.IsNormalStrength(&strength) || strength == 1);
 }
 
-TEST(MathExpressionsThatAdjustSaturationNeedNoHue) {
+TEST(MathExpressionsThatAdjustHueAndSaturationAreOneNode) {
   MathExpression e;
   std::string error;
   const auto parse = [&](const char* hue, const char* saturation, const char* value) {
@@ -379,30 +379,31 @@ TEST(MathExpressionsThatAdjustSaturationNeedNoHue) {
   CHECK(!e.IsHsvAdjust(&adjust));
 
   const TexturePtr image = UnitImage(ImageChannels::kColor);
-  // The brightest channel alone for no saturation, and the image for no change.
+  // No change is the image, and a value alone is a product.
   adjust = HsvAdjust{};
   CHECK(HsvTexture(image, adjust) == image);
-  adjust.saturation = 0;
+  adjust.value = 0.5;
   TexturePtr t = HsvTexture(image, adjust);
-  CHECK(t && t->type == ValueType::kColor);
+  CHECK(t && t->kind == TextureNode::Kind::kBinary && t->op == TextureNode::Op::kMultiply);
+  adjust.hue = 0.1;
   adjust.saturation = 0.4;
   t = HsvTexture(image, adjust);
-  CHECK(t && t->op == TextureNode::Op::kAdd && t->inputs[1]->type == ValueType::kFloat);
+  CHECK(t && t->kind == TextureNode::Kind::kHsvAdjust && t->unit_range);
+  CHECK((t->value == usd_scene_import::Vec3{0.1, 0.4, 0.5}));
   // Only a raised saturation can leave the range.
   adjust.saturation = 2;
   t = HsvTexture(image, adjust);
   CHECK(t && t->op == TextureNode::Op::kMax);
 }
 
-TEST(NestedAdjustmentsShareTheirInputs) {
-  // Each reads its input four times, so following every path would not end.
+TEST(NestedBlendsShareTheirInputs) {
+  // Each reads its base twice, so following every path would not end.
   ImageSource file;
   file.file = "a.exr";
-  HsvAdjust adjust;
-  adjust.saturation = 0.9;
   const auto nested = [&] {
-    TexturePtr t = ImageTexture(file, ImageChannels::kColor);
-    for (int i = 0; i < 40; ++i) t = HsvTexture(t, adjust);
+    const TexturePtr over = ImageTexture(file, ImageChannels::kColor);
+    TexturePtr t = over;
+    for (int i = 0; i < 40; ++i) t = OverlayTexture(t, over, 0.9);
     return t;
   };
   CHECK(SameTexture(nested(), nested()));

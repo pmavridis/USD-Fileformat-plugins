@@ -137,6 +137,15 @@ TexturePtr CombineTexture(TexturePtr r, TexturePtr g, TexturePtr b) {
   return node;
 }
 
+TexturePtr HsvAdjustTexture(TexturePtr color, double hue, double saturation, double value) {
+  auto node = std::make_shared<TextureNode>();
+  node->kind = TextureNode::Kind::kHsvAdjust;
+  node->type = ValueType::kColor;
+  node->value = {hue, saturation, value};
+  node->inputs = {std::move(color)};
+  return node;
+}
+
 TexturePtr TableTexture(const ImageSource& image, ImageChannels channels, TexturePtr at) {
   auto node = std::make_shared<TextureNode>(*ImageTexture(image, channels));
   node->inputs = {std::move(at)};

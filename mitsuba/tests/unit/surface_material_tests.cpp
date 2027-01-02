@@ -226,6 +226,19 @@ TEST(ALuminanceImageReadsColourAndReducesItToAFloat) {
   CHECK_EQ(Value<std::string>(img, "filtertype"), std::string("closest"));
 }
 
+TEST(AnHsvAdjustmentIsOneNode) {
+  UsdStageRefPtr stage = UsdStage::CreateInMemory();
+  SurfaceSpec spec;
+  spec.SetTexture("base_color", SurfaceInput::Type::kColor,
+                  HsvAdjustTexture(ImageTexture(File("a.png", "lin_rec709"), ImageChannels::kColor),
+                                   0.25, 0.5, 2));
+  DefineSurfaceMaterial(stage, kPath, spec);
+  UsdShadeShader adjust = Source(Node(stage, "Surface"), "base_color");
+  CHECK_EQ(IdOf(adjust), std::string("ND_hsvadjust_color3"));
+  CHECK(Value<GfVec3f>(adjust, "amount") == GfVec3f(0.25f, 0.5f, 2));
+  CHECK_EQ(IdOf(Source(adjust, "in")), std::string("ND_image_color3"));
+}
+
 TEST(AFirstChannelImageReadsColourAndExtractsRed) {
   UsdStageRefPtr stage = UsdStage::CreateInMemory();
   SurfaceSpec spec;

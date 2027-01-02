@@ -588,21 +588,17 @@ Ranged Lerp(const Ranged& a, const Ranged& b, const Ranged& t) {
 TexturePtr HsvTexture(const TexturePtr& color, const HsvAdjust& adjust) {
   using Op = TextureNode::Op;
   const Ranged x = RangeOf(color);
-  if (!x.IsColor() || adjust.saturation == 1)
+  // A gray has no hue and no saturation.
+  if (!x.IsColor() || (adjust.hue == 0 && adjust.saturation == 1))
     return Combine(Op::kMultiply, x, Number(adjust.value)).texture;
-  Ranged channel[3];
-  for (int i = 0; i < 3; ++i) {
-    channel[i] = x;
-    channel[i].texture = usd_scene_import::ChannelTexture(color, i);
-  }
-  const Ranged brightest =
-      Combine(Op::kMax, Combine(Op::kMax, channel[0], channel[1]), channel[2]);
-  const Ranged kept = Combine(Op::kMultiply, x, Number(adjust.saturation * adjust.value));
-  const Ranged gray =
-      Combine(Op::kMultiply, brightest, Number((1 - adjust.saturation) * adjust.value));
-  if (adjust.saturation == 0) return AsColor(gray);
-  const Ranged sum = Combine(Op::kAdd, kept, gray);
-  return adjust.saturation > 1 ? Combine(Op::kMax, sum, Number(0)).texture : sum.texture;
+  Ranged adjusted;
+  adjusted.texture = usd_scene_import::HsvAdjustTexture(color, adjust.hue, adjust.saturation,
+                                                        adjust.value);
+  if (adjust.saturation > 1) return Combine(Op::kMax, adjusted, Number(0)).texture;
+  if (x.low < 0 || x.high * std::max(adjust.value, 1.0) > 1) return adjusted.texture;
+  auto bounded = std::make_shared<TextureNode>(*adjusted.texture);
+  bounded->unit_range = true;
+  return bounded;
 }
 
 TexturePtr OverlayTexture(const TexturePtr& base, const TexturePtr& over, double amount) {

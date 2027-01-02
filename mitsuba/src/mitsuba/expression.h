@@ -22,8 +22,8 @@ struct HsvAdjust {
   double saturation = 1, value = 1;  // factors
 };
 
-// The saturation and value of `adjust` applied to `color`, its hue shift left out. A saturation
-// raised past its limit is clamped by channel, which moves the middle one a little.
+// `color` with `adjust` applied. A saturation raised past its limit is clamped by channel, which
+// moves the middle one a little.
 usd_scene_import::TexturePtr HsvTexture(const usd_scene_import::TexturePtr& color,
                                         const HsvAdjust& adjust);
 
